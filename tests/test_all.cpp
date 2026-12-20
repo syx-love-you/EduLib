@@ -1,0 +1,605 @@
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include "my_string.h"
+
+#include "avl_tree.h"
+#include "circular_queue.h"
+#include "hash_table.h"
+#include "heap_topn.h"
+#include "linked_list.h"
+#include "op_stack.h"
+#include "textbook.h"
+#include "trie.h"
+
+static int gPass = 0;
+static int gFail = 0;
+
+#define CHECK(cond)                                                     \
+  do {                                                                  \
+    if (cond) {                                                         \
+      gPass++;                                                          \
+    } else {                                                            \
+      gFail++;                                                          \
+      std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);       \
+    }                                                                   \
+  } while (0)
+
+static void InitBook(Textbook* b, const char* isbn, const char* title,
+                     const char* author, const char* publisher, int year,
+                     long long cents, int stock) {
+  b->isbn = isbn;
+  b->title = title;
+  b->author = author;
+  b->publisher = publisher;
+  b->publishYear = year;
+  b->priceCents = cents;
+  b->stock = stock;
+}
+
+static void TestString() {
+  String empty;
+  CHECK(empty.empty());
+  CHECK(empty.size() == 0);
+  CHECK(empty.length() == 0);
+  CHECK(empty.compare("") == 0);
+  CHECK(empty == "");
+  CHECK(empty.back() == '\0');
+
+  String text("hello");
+  CHECK(text.size() == 5 && text.length() == 5 && !text.empty());
+  CHECK(text.compare("hello") == 0);
+  CHECK(text.compare("hell") > 0);
+  CHECK(text.compare("world") < 0);
+  CHECK(text == "hello");
+  CHECK(!(text != "hello"));
+  CHECK(text < "world");
+  CHECK(text > "abc");
+  CHECK(text <= "hello");
+  CHECK(text >= "hello");
+
+  String copy(text);
+  CHECK(copy == text);
+  CHECK(copy.c_str() != text.c_str());
+  copy[0] = 'H';
+  CHECK(copy == "Hello");
+  CHECK(text == "hello");
+
+  String assigned;
+  assigned = text;
+  CHECK(assigned == text);
+  assigned = "changed";
+  CHECK(assigned == "changed");
+  CHECK(text == "hello");
+
+  String built("abc");
+  built += "def";
+  built += String("ghi");
+  built.push_back('!');
+  CHECK(built == "abcdefghi!");
+  CHECK(built.find('a') == 0);
+  CHECK(built.find('g') == 6);
+  CHECK(built.find('z') == String::npos);
+  CHECK(built.find('a', 1) == String::npos);
+  built.pop_back();
+  CHECK(built == "abcdefghi");
+
+  CHECK((String("x") + "y" + String("z")) == "xyz");
+  CHECK((String("pre") + "fix") == "prefix");
+  CHECK(("pre" + String("fix")) == "prefix");
+  CHECK((String("a") + String("b")) == "ab");
+
+  String padded("  hello world  ");
+  CHECK(padded.trim() == "hello world");
+  CHECK(padded.substr(2, 5) == "hello");
+  CHECK(padded.substr(2, 2) == "he");
+  CHECK(padded.substr(100) == "");
+  CHECK(padded.substr(2) == "hello world  ");
+  CHECK(padded.starts_with("  he"));
+  CHECK(!padded.starts_with("hello"));
+  CHECK(String("   ").trim() == "");
+
+  String csv("a,b,c");
+  CHECK(csv.find(',', 0) == 1);
+  CHECK(csv.find(',', 2) == 3);
+  CHECK(csv.find(',', 4) == String::npos);
+
+  String source("move me");
+  String moved(static_cast<String&&>(source));
+  CHECK(moved == "move me");
+  CHECK(source.empty());
+  String moveAssigned;
+  moveAssigned = static_cast<String&&>(moved);
+  CHECK(moveAssigned == "move me");
+  CHECK(moved.empty());
+
+  String afterClear("xyz");
+  afterClear.clear();
+  CHECK(afterClear.empty());
+  afterClear.clear();
+  CHECK(afterClear == "");
+  afterClear.push_back('k');
+  CHECK(afterClear == "k");
+
+  CHECK(IntToString(0) == "0");
+  CHECK(IntToString(123) == "123");
+  CHECK(IntToString(-456) == "-456");
+  CHECK(IntToString(-2147483647 - 1) == "-2147483648");
+}
+
+static bool ListHasIsbn(const TextbookList& list, const String& isbn) {
+  for (size_t i = 0; i < list.size; ++i) {
+    if (list.items[i]->isbn == isbn) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void TestPriceAndValidation() {
+  long long cents = 0;
+  CHECK(ParsePriceToCents("39.8", &cents, false) && cents == 3980);
+  CHECK(ParsePriceToCents("39.80", &cents, false) && cents == 3980);
+  CHECK(ParsePriceToCents("40", &cents, false) && cents == 4000);
+  CHECK(ParsePriceToCents(" 12.34 ", &cents, false) && cents == 1234);
+  CHECK(ParsePriceToCents("0.01", &cents, false) && cents == 1);
+  CHECK(ParsePriceToCents("100000", &cents, false) && cents == 10000000);
+  CHECK(!ParsePriceToCents("0", &cents, false));
+  CHECK(ParsePriceToCents("0", &cents, true) && cents == 0);
+  CHECK(ParsePriceToCents("0.00", &cents, true) && cents == 0);
+  CHECK(!ParsePriceToCents("-1", &cents, false));
+  CHECK(!ParsePriceToCents("abc", &cents, false));
+  CHECK(!ParsePriceToCents("12.345", &cents, false));
+  CHECK(!ParsePriceToCents("12.", &cents, false));
+  CHECK(!ParsePriceToCents(".5", &cents, false));
+  CHECK(!ParsePriceToCents("", &cents, false));
+  CHECK(!ParsePriceToCents("100000.01", &cents, false));
+  CHECK(FormatPrice(3980) == "39.80");
+  CHECK(FormatPrice(5) == "0.05");
+
+  Textbook b;
+  String err;
+  InitBook(&b, "9780000000001", "高等数学", "张伟", "高等教育出版社", 2020,
+           3980, 10);
+  CHECK(IsValidTextbook(b, &err));
+  Textbook bad = b;
+  bad.isbn = "12A";
+  CHECK(!IsValidTextbook(bad, &err));
+  bad = b;
+  bad.title = "";
+  CHECK(!IsValidTextbook(bad, &err));
+  bad = b;
+  bad.publishYear = 1800;
+  CHECK(!IsValidTextbook(bad, &err));
+  bad = b;
+  bad.priceCents = 0;
+  CHECK(!IsValidTextbook(bad, &err));
+  bad = b;
+  bad.stock = -1;
+  CHECK(!IsValidTextbook(bad, &err));
+}
+
+static void TestHashTable() {
+  HashTable ht;
+  HashInit(&ht);
+  CHECK(HashSize(&ht) == 0);
+  CHECK(HashFind(&ht, "9780000000000") == nullptr);
+  CHECK(!HashDelete(&ht, "9780000000000", nullptr));
+
+  const int kCount = 200;
+  Textbook* books = new Textbook[kCount];
+  for (int i = 0; i < kCount; ++i) {
+    char isbn[32];
+    std::snprintf(isbn, sizeof(isbn), "978%010d", i + 1);
+    InitBook(&books[i], isbn, "测试教材", "作者", "出版社", 2020, 1000, i);
+    CHECK(HashInsert(&ht, &books[i]));
+  }
+  CHECK(HashSize(&ht) == static_cast<size_t>(kCount));
+  CHECK(!HashInsert(&ht, &books[0]));
+  CHECK(HashSize(&ht) == static_cast<size_t>(kCount));
+  CHECK(HashFind(&ht, books[0].isbn) == &books[0]);
+  CHECK(HashFind(&ht, books[123].isbn) == &books[123]);
+  CHECK(HashFind(&ht, "9789999999999") == nullptr);
+
+  for (int i = 0; i < kCount; i += 3) {
+    Textbook* removed = nullptr;
+    CHECK(HashDelete(&ht, books[i].isbn, &removed));
+    CHECK(removed == &books[i]);
+    CHECK(HashFind(&ht, books[i].isbn) == nullptr);
+  }
+  CHECK(!HashDelete(&ht, books[0].isbn, nullptr));
+  for (int i = 1; i < kCount; ++i) {
+    bool deleted = (i % 3) == 0;
+    CHECK((HashFind(&ht, books[i].isbn) == nullptr) == deleted);
+  }
+  for (int i = 1; i < kCount; ++i) {
+    if (i % 3 != 0) {
+      CHECK(HashDelete(&ht, books[i].isbn, nullptr));
+    }
+  }
+  CHECK(HashSize(&ht) == 0);
+  HashDestroy(&ht);
+  delete[] books;
+}
+
+static void TestTrie() {
+  Textbook b1;
+  Textbook b2;
+  Textbook b3;
+  Textbook b4;
+  InitBook(&b1, "9780000000001", "Data Structure", "Alice", "P", 2020, 100,
+           1);
+  InitBook(&b2, "9780000000002", "Data Mining", "Alice", "P", 2020, 100, 1);
+  InitBook(&b3, "9780000000003", "Database", "Bob", "P", 2020, 100, 1);
+  InitBook(&b4, "9780000000004", "高等数学", "张伟", "P", 2020, 100, 1);
+
+  Trie titles;
+  Trie authors;
+  TrieInit(&titles);
+  TrieInit(&authors);
+  CHECK(TrieInsert(&titles, b1.title, &b1));
+  CHECK(TrieInsert(&titles, b2.title, &b2));
+  CHECK(TrieInsert(&titles, b3.title, &b3));
+  CHECK(TrieInsert(&titles, b4.title, &b4));
+  CHECK(!TrieInsert(&titles, b1.title, &b1));
+  CHECK(TrieInsert(&authors, b1.author, &b1));
+  CHECK(TrieInsert(&authors, b2.author, &b2));
+  CHECK(TrieInsert(&authors, b3.author, &b3));
+  CHECK(TrieInsert(&authors, b4.author, &b4));
+
+  TextbookList out;
+  TextbookListInit(&out);
+  TriePrefixSearch(&titles, "dat", &out);
+  CHECK(out.size == 3);
+  CHECK(ListHasIsbn(out, "9780000000001"));
+  CHECK(ListHasIsbn(out, "9780000000002"));
+  CHECK(ListHasIsbn(out, "9780000000003"));
+  TriePrefixSearch(&titles, "DATA S", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000001"));
+  TriePrefixSearch(&titles, "高等", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000004"));
+  TriePrefixSearch(&titles, "xyz", &out);
+  CHECK(out.size == 0);
+  TriePrefixSearch(&titles, "", &out);
+  CHECK(out.size == 0);
+
+  TriePrefixSearch(&authors, "ali", &out);
+  CHECK(out.size == 2);
+  TriePrefixSearch(&authors, "BOB", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000003"));
+
+  CHECK(!TrieRemove(&titles, b2.title, &b3));
+  CHECK(TrieRemove(&titles, b2.title, &b2));
+  TriePrefixSearch(&titles, "data", &out);
+  CHECK(out.size == 2);
+  CHECK(!ListHasIsbn(out, "9780000000002"));
+
+  TextbookListDestroy(&out);
+  TrieDestroy(&titles);
+  TrieDestroy(&authors);
+}
+
+static long long FieldForTest(const Textbook* b, int field) {
+  if (field == FIELD_PRICE) return b->priceCents;
+  if (field == FIELD_YEAR) return b->publishYear;
+  return b->stock;
+}
+
+static void TestAVLTree() {
+  const int kN = 500;
+  Textbook* books = new Textbook[kN];
+  for (int i = 0; i < kN; ++i) {
+    char isbn[32];
+    std::snprintf(isbn, sizeof(isbn), "978%010d", i + 1);
+    char pub[16];
+    std::snprintf(pub, sizeof(pub), "P%d", i % 10);
+    InitBook(&books[i], isbn, "T", "A", pub, 2000 + i,
+             static_cast<long long>((i * 37) % 10000 + 1), i % 100);
+  }
+
+  AVLTree byYear;
+  AvlInit(&byYear, INDEX_YEAR);
+  for (int i = 0; i < kN; ++i) {
+    CHECK(AvlInsert(&byYear, &books[i]));
+  }
+  CHECK(byYear.size == static_cast<size_t>(kN));
+  CHECK(!AvlInsert(&byYear, &books[0]));
+  CHECK(AvlHeight(byYear.root) <= 20);
+  CHECK(AvlFind(&byYear, &books[100]) == &books[100]);
+  Textbook missing = books[0];
+  missing.isbn = "9789999999999";
+  CHECK(AvlFind(&byYear, &missing) == nullptr);
+
+  TextbookList out;
+  TextbookListInit(&out);
+  AvlRangeQueryNumber(&byYear, 2010, 2019, &out);
+  CHECK(out.size == 10);
+  for (size_t i = 0; i < out.size; ++i) {
+    CHECK(out.items[i]->publishYear >= 2010 &&
+          out.items[i]->publishYear <= 2019);
+    if (i > 0) {
+      CHECK(CompareBookField(out.items[i - 1], out.items[i], FIELD_YEAR) <= 0);
+    }
+  }
+  AvlRangeQueryNumber(&byYear, 2019, 2010, &out);
+  CHECK(out.size == 0);
+  AvlRangeQueryNumber(&byYear, 3000, 3100, &out);
+  CHECK(out.size == 0);
+
+  AVLTree byPublisher;
+  AvlInit(&byPublisher, INDEX_PUBLISHER);
+  for (int i = 0; i < kN; ++i) {
+    CHECK(AvlInsert(&byPublisher, &books[i]));
+  }
+  AvlRangeQueryPublisher(&byPublisher, "P3", "P3", &out);
+  CHECK(out.size == 50);
+  for (size_t i = 0; i < out.size; ++i) {
+    CHECK(out.items[i]->publisher == "P3");
+  }
+  AvlRangeQueryPublisher(&byPublisher, "P1", "P2", &out);
+  CHECK(out.size == 100);
+
+  AVLTree byPrice;
+  AvlInit(&byPrice, INDEX_PRICE);
+  for (int i = 0; i < kN; ++i) {
+    CHECK(AvlInsert(&byPrice, &books[i]));
+  }
+  AvlRangeQueryNumber(&byPrice, 1000, 2000, &out);
+  size_t expected = 0;
+  for (int i = 0; i < kN; ++i) {
+    if (FieldForTest(&books[i], FIELD_PRICE) >= 1000 &&
+        FieldForTest(&books[i], FIELD_PRICE) <= 2000) {
+      expected++;
+    }
+  }
+  CHECK(out.size == expected);
+  for (size_t i = 1; i < out.size; ++i) {
+    CHECK(CompareBookField(out.items[i - 1], out.items[i], FIELD_PRICE) <= 0);
+  }
+
+  for (int i = 0; i < kN; i += 5) {
+    CHECK(AvlDelete(&byPrice, &books[i]));
+    CHECK(AvlFind(&byPrice, &books[i]) == nullptr);
+  }
+  CHECK(byPrice.size == static_cast<size_t>(kN - kN / 5));
+  CHECK(!AvlDelete(&byPrice, &books[0]));
+  for (int i = 0; i < kN; ++i) {
+    if (i % 5 == 0) {
+      CHECK(!AvlDelete(&byPrice, &books[i]));
+    } else {
+      CHECK(AvlDelete(&byPrice, &books[i]));
+    }
+  }
+  CHECK(byPrice.size == 0);
+
+  AvlDestroy(&byYear);
+  AvlDestroy(&byPublisher);
+  AvlDestroy(&byPrice);
+  TextbookListDestroy(&out);
+  delete[] books;
+}
+
+static int RefOrder(const Textbook* a, const Textbook* b, int field,
+                    bool ascending) {
+  long long va = FieldForTest(a, field);
+  long long vb = FieldForTest(b, field);
+  if (va != vb) {
+    int cmp = va < vb ? -1 : 1;
+    return ascending ? cmp : -cmp;
+  }
+  return a->isbn.compare(b->isbn);
+}
+
+static void TestTopN() {
+  const int kN = 100;
+  Textbook* books = new Textbook[kN];
+  for (int i = 0; i < kN; ++i) {
+    char isbn[32];
+    std::snprintf(isbn, sizeof(isbn), "978%010d", i + 1);
+    InitBook(&books[i], isbn, "T", "A", "P", 2000 + (i * 17) % 25,
+             static_cast<long long>((i * 37) % 1000 + 1), (i * 53) % 100);
+  }
+  TextbookList all;
+  TextbookListInit(&all);
+  for (int i = 0; i < kN; ++i) {
+    TextbookListPush(&all, &books[i]);
+  }
+
+  int fields[] = {FIELD_PRICE, FIELD_YEAR, FIELD_STOCK};
+  size_t ns[] = {0, 1, 10, 50, 100, 200};
+  for (int fi = 0; fi < 3; ++fi) {
+    int field = fields[fi];
+    for (int dir = 0; dir < 2; ++dir) {
+      bool asc = dir == 0;
+      Textbook** ref = new Textbook*[kN];
+      for (int i = 0; i < kN; ++i) ref[i] = &books[i];
+      for (int i = 0; i < kN; ++i) {
+        for (int j = 0; j + 1 < kN - i; ++j) {
+          if (RefOrder(ref[j], ref[j + 1], field, asc) > 0) {
+            Textbook* t = ref[j];
+            ref[j] = ref[j + 1];
+            ref[j + 1] = t;
+          }
+        }
+      }
+      for (size_t ni = 0; ni < sizeof(ns) / sizeof(ns[0]); ++ni) {
+        size_t n = ns[ni];
+        size_t expected = (n == 0 || n >= static_cast<size_t>(kN))
+                              ? static_cast<size_t>(kN)
+                              : n;
+        TextbookList out;
+        TextbookListInit(&out);
+        CHECK(TopNByField(all, field, asc, n, &out));
+        CHECK(out.size == expected);
+        for (size_t i = 0; i < out.size; ++i) {
+          CHECK(out.items[i]->isbn == ref[i]->isbn);
+        }
+        if (out.size >= 2) {
+          for (size_t i = 1; i < out.size; ++i) {
+            CHECK(CompareBookOrder(out.items[i - 1], out.items[i], field,
+                                   asc) <= 0);
+          }
+        }
+        TextbookListDestroy(&out);
+      }
+      delete[] ref;
+    }
+  }
+
+  TextbookList empty;
+  TextbookListInit(&empty);
+  TextbookList out;
+  TextbookListInit(&out);
+  CHECK(TopNByField(empty, FIELD_PRICE, false, 0, &out));
+  CHECK(out.size == 0);
+  TextbookListDestroy(&empty);
+  TextbookListDestroy(&out);
+  TextbookListDestroy(&all);
+  delete[] books;
+}
+
+static void TestCircularQueue() {
+  CircularQueue q;
+  QueueInit(&q, 4);
+  CHECK(QueueIsEmpty(&q));
+  CHECK(!QueueIsFull(&q));
+  CHECK(QueueFront(&q) == nullptr);
+  PickupRequest out;
+  CHECK(!QueueDeQueue(&q, &out));
+
+  PickupRequest r;
+  r.requestId = 1;
+  r.studentNo = "S1";
+  r.isbn = "A";
+  r.quantity = 1;
+  CHECK(QueuePushFront(&q, r));
+  CHECK(QueueSize(&q) == 1);
+  CHECK(QueueFront(&q)->requestId == 1);
+  CHECK(QueueDeQueue(&q, &out) && out.requestId == 1);
+  CHECK(QueueIsEmpty(&q));
+
+  for (int i = 1; i <= 4; ++i) {
+    r.requestId = i;
+    r.isbn = i % 2 == 0 ? "A" : "B";
+    CHECK(QueueEnQueue(&q, r));
+  }
+  CHECK(QueueIsFull(&q));
+  r.requestId = 5;
+  CHECK(!QueueEnQueue(&q, r));
+  CHECK(QueueFront(&q)->requestId == 1);
+  CHECK(QueueContainsIsbn(&q, "A"));
+  CHECK(!QueueContainsIsbn(&q, "Z"));
+
+  CHECK(QueueDeQueue(&q, &out) && out.requestId == 1);
+  CHECK(QueueDeQueue(&q, &out) && out.requestId == 2);
+  r.requestId = 5;
+  CHECK(QueueEnQueue(&q, r));
+  r.requestId = 6;
+  CHECK(QueueEnQueue(&q, r));
+  CHECK(QueueIsFull(&q));
+  int expectedOrder[] = {3, 4, 5, 6};
+  for (int i = 0; i < 4; ++i) {
+    CHECK(QueueDeQueue(&q, &out));
+    CHECK(out.requestId == expectedOrder[i]);
+  }
+  CHECK(QueueIsEmpty(&q));
+
+  r.requestId = 7;
+  CHECK(QueueEnQueue(&q, r));
+  r.requestId = 8;
+  CHECK(QueuePushFront(&q, r));
+  CHECK(QueueDeQueue(&q, &out) && out.requestId == 8);
+  CHECK(QueueDeQueue(&q, &out) && out.requestId == 7);
+  QueueDestroy(&q);
+
+  CircularQueue big;
+  QueueInit(&big);
+  CHECK(big.capacity == kPickupQueueCapacity);
+  QueueDestroy(&big);
+}
+
+static void CollectRecord(const SelectionRecord& r, void* arg) {
+  int* sum = static_cast<int*>(arg);
+  *sum += r.recordId;
+}
+
+static void TestLinkedList() {
+  LinkedList list;
+  ListInit(&list);
+  CHECK(ListSize(&list) == 0);
+  CHECK(ListFind(&list, 1) == nullptr);
+  SelectionRecord removed;
+  CHECK(!ListDelete(&list, 1, &removed));
+
+  SelectionRecord r;
+  r.courseName = "数据结构";
+  r.isbn = "A";
+  r.quantity = 10;
+  r.semester = "2026春";
+  for (int i = 1; i <= 3; ++i) {
+    r.recordId = i;
+    r.isbn = i == 2 ? "B" : "A";
+    CHECK(ListInsert(&list, r));
+  }
+  CHECK(ListSize(&list) == 3);
+  CHECK(list.head->record.recordId == 1);
+  CHECK(list.tail->record.recordId == 3);
+  CHECK(ListFind(&list, 2) != nullptr);
+  CHECK(ListFindByIsbn(&list, "B") != nullptr);
+  int sum = 0;
+  ListTraverse(&list, CollectRecord, &sum);
+  CHECK(sum == 6);
+
+  CHECK(ListDelete(&list, 2, &removed));
+  CHECK(removed.recordId == 2 && removed.isbn == "B");
+  CHECK(ListSize(&list) == 2);
+  CHECK(list.head->next == list.tail);
+  CHECK(ListDelete(&list, 1, &removed));
+  CHECK(list.head == list.tail && list.tail->record.recordId == 3);
+  CHECK(ListDelete(&list, 3, &removed));
+  CHECK(ListSize(&list) == 0 && list.head == nullptr && list.tail == nullptr);
+  CHECK(!ListDelete(&list, 3, &removed));
+  ListDestroy(&list);
+}
+
+static void TestOpStack() {
+  OpStack stack;
+  OpStackInit(&stack);
+  CHECK(OpStackIsEmpty(&stack));
+  CHECK(OpStackTop(&stack) == nullptr);
+  CHECK(OpStackSize(&stack) == 0);
+  OperationRecord out;
+  CHECK(!OpStackPop(&stack, &out));
+
+  for (int i = 1; i <= 20; ++i) {
+    OperationRecord rec;
+    rec.type = OP_STOCK_CHANGE;
+    rec.recordId = i;
+    rec.oldStock = i * 10;
+    CHECK(OpStackPush(&stack, rec));
+  }
+  CHECK(OpStackSize(&stack) == 20);
+  CHECK(OpStackTop(&stack)->recordId == 20);
+  for (int i = 20; i >= 1; --i) {
+    CHECK(OpStackPop(&stack, &out));
+    CHECK(out.recordId == i && out.oldStock == i * 10);
+  }
+  CHECK(OpStackIsEmpty(&stack));
+  OpStackDestroy(&stack);
+}
+
+int main() {
+  TestString();
+  TestPriceAndValidation();
+  TestHashTable();
+  TestTrie();
+  TestAVLTree();
+  TestTopN();
+  TestCircularQueue();
+  TestLinkedList();
+  TestOpStack();
+
+  std::printf("测试完成：通过 %d，失败 %d\n", gPass, gFail);
+  return gFail == 0 ? 0 : 1;
+}
