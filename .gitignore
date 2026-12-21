@@ -1,0 +1,10 @@
+/build*/
+/textbook_system
+*.exe
+*.o
+*.docx
+*.zip
+/data/textbooks_real.csv
+/data/textbooks_10000.csv
+/data/textbooks_100000.csv
+__pycache__/
