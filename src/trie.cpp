@@ -1,3 +1,5 @@
+/* 034254329 周桄健*/
+
 #include "trie.h"
 
 #include <new>
