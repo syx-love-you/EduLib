@@ -1,83 +1,105 @@
-# 题目12：高等教育教材数据管理与选用系统
+# 高等教育教材数据管理与选用系统
 
-C++（C++17）实现，使用结构体与自由函数风格，**不使用任何 STL 容器，也不使用 `std::string`**。文本保存由自定义 `String` 类完成：内部封装 `char*` 动态数组，仅实现本项目需要的构造、赋值、比较、拼接、查找、截取、去空白、索引和输出等操作。
+C++17 命令行程序，支持教材检索、库存管理、领用排队和课程选用登记。启动时教材库为空，交互操作保存在内存中，退出后不会自动写回 CSV。
 
-## 目录
+## 快速开始
 
-```
-src/        系统源码与各底层数据结构
-tests/      单体测试与集成测试（正常、边界、异常用例）
-data/       真实书目转换后的数据集 CSV、性能测试结果 CSV
-tools/      convert_bibliography.py（书目转换）与 plot_svg.py（SVG 曲线，均仅用 Python 标准库）
-report/     性能曲线图 SVG
-docs/       预留设计文档目录
-Makefile
-```
+在项目根目录运行以下命令。需要支持 C++17 的 g++、GNU Make 和兼容 POSIX 的命令行环境。Windows 可使用 WSL。转换书目和绘图还需要 Python 3，仅使用标准库。
 
-## 底层数据结构
+~~~bash
+make
+make test
+make run
+~~~
 
-- `my_string.*`：自定义 `String` 类，基于 `char*` 封装本项目所需字符串操作，不依赖 STL 字符串
-- `hash_table.*`：ISBN 哈希表，表头数组 + 单链表链地址法，FNV-1a 哈希，动态扩容，删除处理头/中/尾节点
-- `trie.*`：书名/作者 Trie，孩子兄弟表示法，支持 UTF-8 中文与 ASCII 大小写不敏感前缀检索
-- `avl_tree.*`：通用 AVL 索引，分别按出版社、出版年份、价格、库存量建树，支持 LL/RR/LR/RL 旋转与区间剪枝查询
-- `heap_topn.*`：按字段求前 N 条，维护大小为 N 的堆，另含手写堆排序用于全排序对比
-- `circular_queue.*`：循环队列，`front/rear/size` 实现，`size` 判定队空队满，支持撤销时 `PushFront`
-- `linked_list.*`：选用记录单链表，插入、按编号删除、查找、遍历，删除时正确维护 head/tail 并释放节点
-- `op_stack.*`：动态数组栈，保存选用登记、取消选用、领用出队、库存调整的撤销记录
-- `catalog.*`：业务层，统一维护所有索引、领用队列、选用记录和撤销栈，保证操作失败时回滚
-- `benchmark.*`：1 千/1 万/10 万三档性能测试，优先读取 `data/textbooks_<规模>.csv`，缺失时自动生成并输出 CSV
+### 用自带样本查一本书
 
-## 编译与运行
+1. 主菜单输入 **9**，提示输入路径时直接回车，导入 [1,000 条教材样本](data/textbooks_1000.csv)。
+2. 输入 **2** 进入教材查询，再输入 **1** 选择 ISBN 查询。
+3. 输入 **9787040269598**，应看到《电子技术基础与技能教学参考[双色]》，价格 20.10 元，初始库存 787。
+4. 输入 **0** 返回主菜单，再输入 **0** 退出。
 
-```bash
-make            # 编译生成 textbook_system
-make run        # 启动交互主菜单
-make test       # 运行单体测试与集成测试
-make convert    # 从 出版社书目文件包(1).zip 转换生成 data/textbooks_*.csv
-make bench      # 运行三档性能测试并生成 report/*.svg
-make asan       # 用 AddressSanitizer + UBSan 运行测试
-make clean
-```
+## 主菜单
 
-也可以直接运行：
+| 编号 | 功能 | 操作说明 |
+| --- | --- | --- |
+| 1 | 教材管理 | 添加、按 ISBN 删除、调整库存、显示全部。有选用记录或待领用请求的教材不能删除 |
+| 2 | 教材查询 | 按 ISBN 或出版社查询，按书名或作者前缀检索，按出版年份或价格区间筛选 |
+| 3 | 排序输出 Top-N | 按价格、出版年份或库存升序或降序输出。N 为 0 或超过教材总数时显示全部 |
+| 4 | 库存阈值提醒 | 按库存升序列出库存量严格低于阈值的教材 |
+| 5 | 领用队列 | 入队、查看队列和队首、出队领用。队满时拒绝入队，队空时不能出队，库存不足时保留队首请求 |
+| 6 | 选用记录 | 新增、取消、遍历或按编号查询。选用登记不扣库存，办理领用时才扣减 |
+| 7 | 撤销 | 撤销最近一次已记录的选用登记、取消选用、领用出队或库存调整。撤销领用会恢复库存并将请求放回队首 |
+| 8 | 性能测试 | 独立加载测试数据并输出结果，无需提前导入教材 |
+| 9 | 导入 CSV | 追加到当前教材库，跳过重复 ISBN 和校验失败的记录，显示导入统计 |
+| 0 | 退出 | 结束当前会话 |
 
-```bash
-./textbook_system --bench
-./textbook_system --help
-```
+## CSV 格式
 
-## 主菜单功能
+按以下顺序提供七列。建议使用 UTF-8，首行可使用下方表头。导入程序直接按英文逗号分隔，不解析带引号的逗号或跨行字段。
 
-1. 教材管理：添加、按 ISBN 删除、调整库存、显示全部
-2. 教材查询：ISBN 哈希查询、书名/作者 Trie 前缀检索、出版社/年份/价格 AVL 筛选
-3. 排序输出 Top-N：按价格、出版年份或库存量排序，支持升序/降序，N 由用户输入（0 或超过总数表示全部）
-4. 库存阈值提醒：输出库存量低于设定阈值的教材清单，不做成 Top-K 排行
-5. 领用队列：入队、出队办理领用并扣减库存、查看队列、查看队首
-6. 选用记录管理：新增、取消选用（退订）、遍历、按记录编号查找
-7. 撤销最近操作：撤销选用登记、取消选用、领用出队恢复库存并归还队首、库存调整
-8. 性能测试：运行三档规模四项对比并导出 `data/benchmark_results.csv`
-9. 从 CSV 导入教材（默认 `data/textbooks_1000.csv`，也可输入 `data/textbooks_real.csv` 全部导入）
+~~~csv
+isbn,title,author,publisher,year,price,stock
+9787040269598,电子技术基础与技能教学参考[双色],耿淬,高等教育出版社,2022,20.10,787
+~~~
 
-## 异常处理
+- ISBN 长度为 1 至 19 个字符，允许数字、连字符、X 和 x。程序按原字符串匹配，不校验 ISBN 校验位，查询时需保留原有连字符。
+- 书名、作者和出版社均不能为空。出版年份为 1900 至 2100 年，库存为非负整数。
+- 价格以元输入，必须大于 0 且不超过 100,000 元，内部用整数分存储。
 
-- 重复 ISBN 拒绝插入；非法 ISBN、非法价格、非法年份、负库存、空书名/作者/出版社均拒绝
-- 查询不存在教材返回明确提示
-- 空队列入队失败、空队列出队报错、队满入队报错、库存不足时保留队首请求不出队
-- 取消不存在的选用记录报错，空栈撤销报错
-- 删除教材前检查选用记录与待领用队列引用
-- 所有结构均有 Destroy 释放内存
+## 源码与数据结构
 
-## 性能测试
+| 源文件 | 实现要点 |
+| --- | --- |
+| [main.cpp](src/main.cpp) | 交互菜单、命令行参数和 CSV 导入 |
+| [catalog.cpp](src/catalog.cpp) | 协调教材索引、库存、领用队列、选用记录和撤销操作 |
+| [my_string.cpp](src/my_string.cpp) / [textbook.cpp](src/textbook.cpp) | 动态字符数组封装、教材校验、价格换算和教材指针列表 |
+| [hash_table.cpp](src/hash_table.cpp) | ISBN 精确查询。使用自定义哈希函数和链地址法，初始 16 个桶，元素数将超过桶数时尝试翻倍扩容 |
+| [trie.cpp](src/trie.cpp) | 书名和作者分别建立前缀树。按 UTF-8 字节遍历，ASCII 字母忽略大小写。孩子兄弟链表保存分支，词尾可关联多本教材。删除引用时保留空节点 |
+| [avl_tree.cpp](src/avl_tree.cpp) | 分别按出版社、出版年份、价格和库存建立 AVL 索引，支持旋转平衡和区间剪枝 |
+| [heap_topn.cpp](src/heap_topn.cpp) | 用限定大小的堆选取前 N 条，另提供全量堆排序 |
+| [circular_queue.cpp](src/circular_queue.cpp) | 循环队列按先来先服务处理请求，支持撤销时从队首放回 |
+| [linked_list.cpp](src/linked_list.cpp) | 单链表保存选用记录，支持按编号查找和删除 |
+| [op_stack.cpp](src/op_stack.cpp) | 动态数组栈保存可撤销操作的记录 |
+| [benchmark.cpp](src/benchmark.cpp) | 构造查询、计时、检查结果一致性并输出 CSV |
 
-启动行为：主程序启动时教材库为空，通过菜单 9 输入 CSV 路径导入数据后再进行查询和测试（默认 `data/textbooks_1000.csv`，也可输入 `data/textbooks_real.csv` 导入全部 15349 条）。
+ISBN 索引的 `StrHash` 使用 64 位无符号整数，初值为 `0x811C9DC5`，对每个字节执行 `h = (h + data[i]) * 0x01000193`。桶号由 `hcode & (capacity - 1)` 确定。同桶教材通过完整 ISBN 区分，扩容时复用节点缓存的哈希值重新分桶。
 
-数据文件：`make convert` 从真实书目压缩包生成 `data/textbooks_real.csv`（15349 条真实记录）、`data/textbooks_1000.csv`、`data/textbooks_10000.csv`、`data/textbooks_100000.csv`（1 万以内为真实书目抽样，10 万为真实书目加确定性扩展；缺失价格按 ISBN 确定性补齐，库存量按 ISBN 确定性生成，不预设选用量或排行）。
+## 构建与测试
 
-`make bench` 在 1 千、1 万、10 万规模下各重复 3 次取平均，输出：
+[Makefile](Makefile) 提供以下目标。编译后可运行 `./textbook_system --help` 查看命令行参数。
 
-- `hash_lookup`：固定 1000 次 ISBN 查询，哈希检索 vs 线性检索
-- `trie_prefix`：固定 200 个前缀查询，Trie 前缀检索 vs 线性匹配
-- `topn_price`：按价格降序取前 100，堆 Top-N vs 全排序
-- `stock_threshold`：库存低于 100 的筛选，AVL 阈值筛选 vs 线性遍历
+| 命令 | 作用 |
+| --- | --- |
+| `make` / `make run` | 编译生成 textbook_system / 编译并启动交互菜单 |
+| `make test` | 编译并运行[单元测试和业务集成测试](tests/test_all.cpp) |
+| `make asan` | 启用 AddressSanitizer 和 UBSan 编译测试与主程序，并运行测试。需要工具链支持 |
+| `make clean` | 清理 build、build-asan 和主程序，保留数据与图表 |
+| `make bench` | 运行基准测试并调用 Python 生成四张 SVG 曲线图 |
+| `make plot` | 从已有的性能结果 CSV 重新绘图 |
+| `make convert` | 从外部书目压缩包生成数据，运行前请阅读下方说明 |
 
-结果写入 `data/benchmark_results.csv`，曲线图输出到 `report/`。
+### 性能测试与输出
+
+运行 `./textbook_system --bench` 或选择菜单 **8** 可单独生成性能测试结果 CSV。每项在 1,000、10,000 和 100,000 条记录上分别重复 3 轮，取平均耗时。
+
+| 测试项 | 每轮任务 | 对照方法 |
+| --- | --- | --- |
+| hash_lookup | 1,000 次 ISBN 命中查询 | 哈希查找与顺序查找 |
+| trie_prefix | 200 次书名前缀查询，取书名前最多 6 个字节 | Trie 与逐条匹配 |
+| topn_price | 取价格最高的 100 条 | 限定大小的堆与全量堆排序 |
+| stock_threshold | 筛选库存低于 100 的教材 | AVL 区间查询与线性扫描 |
+
+**运行前请备份同名自定义数据。** 仓库仅附带 1,000 条样本。程序依次读取 `data/textbooks_1000.csv`、`data/textbooks_10000.csv` 和 `data/textbooks_100000.csv`。如果文件无法加载或记录数与目标规模不符，程序会生成测试数据并尝试写回同一路径，可能覆盖原文件。
+
+结果写入 `data/benchmark_results.csv`。其中 `avg_ms` 表示每轮任务的平均耗时，单位为毫秒，`space_bytes` 为程序估算的额外空间。执行 `make plot` 后可在 `report/` 查看曲线。[绘图脚本](tools/plot_svg.py) 支持通过环境变量 `BENCH_CSV` 和 `BENCH_OUT_DIR` 指定输入文件和输出目录。
+
+### 可选的书目转换
+
+[转换工具](tools/convert_bibliography.py) 默认从项目根目录的 `出版社书目文件包(1).zip` 读取 `八大出版社书目获取汇总.xlsx`。原始压缩包未随仓库分发，使用自带样本和运行性能测试均无需该文件。
+
+`make convert` 会生成去重后的 `data/textbooks_real.csv` 和三档样本，覆盖同名文件。要保留现有样本，可指定压缩包和独立输出目录。
+
+~~~bash
+python3 tools/convert_bibliography.py "/path/to/books.zip" data/converted
+~~~
