@@ -5,6 +5,7 @@
 #include "my_string.h"
 
 #include "avl_tree.h"
+#include "catalog.h"
 #include "circular_queue.h"
 #include "hash_table.h"
 #include "heap_topn.h"
@@ -589,6 +590,239 @@ static void TestOpStack() {
   OpStackDestroy(&stack);
 }
 
+static void TestCatalogQueries() {
+  Catalog cat;
+  CatalogInit(&cat);
+  CHECK(CatalogSize(&cat) == 0);
+
+  Textbook b1;
+  InitBook(&b1, "9780000000001", "数据结构与算法", "李四", "清华大学出版社",
+           2020, 4550, 3);
+  Textbook b2;
+  InitBook(&b2, "9780000000002", "高等数学", "张伟", "高等教育出版社", 2018,
+           3980, 0);
+  Textbook b3;
+  InitBook(&b3, "9780000000003", "Data Structures", "Alice", "清华大学出版社",
+           2024, 8800, 10);
+  Textbook b4;
+  InitBook(&b4, "9780000000004", "数据库系统", "张伟", "高等教育出版社", 2021,
+           5900, 2);
+  Textbook b5;
+  InitBook(&b5, "9780000000005", "计算机网络", "王芳", "人民邮电出版社", 2019,
+           4200, 8);
+
+  String err;
+  CHECK(CatalogAddBook(&cat, b1, &err));
+  CHECK(CatalogAddBook(&cat, b2, &err));
+  CHECK(CatalogAddBook(&cat, b3, &err));
+  CHECK(CatalogAddBook(&cat, b4, &err));
+  CHECK(CatalogAddBook(&cat, b5, &err));
+  CHECK(CatalogSize(&cat) == 5);
+  CHECK(!CatalogAddBook(&cat, b1, &err));
+  Textbook bad = b1;
+  bad.isbn = "9780000000099";
+  bad.priceCents = 0;
+  CHECK(!CatalogAddBook(&cat, bad, &err));
+  CHECK(CatalogSize(&cat) == 5);
+
+  CHECK(CatalogFindByIsbn(&cat, "9780000000003") ==
+        cat.books.items[2]);
+  CHECK(CatalogFindByIsbn(&cat, "9789999999999") == nullptr);
+
+  TextbookList out;
+  TextbookListInit(&out);
+  CatalogPrefixTitle(&cat, "数据", &out);
+  CHECK(out.size == 2);
+  CHECK(ListHasIsbn(out, "9780000000001"));
+  CHECK(ListHasIsbn(out, "9780000000004"));
+  CatalogPrefixTitle(&cat, "高等", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000002"));
+  CatalogPrefixTitle(&cat, "data", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000003"));
+  CatalogPrefixTitle(&cat, "不存在", &out);
+  CHECK(out.size == 0);
+  CatalogPrefixAuthor(&cat, "张", &out);
+  CHECK(out.size == 2);
+  CatalogPrefixAuthor(&cat, "ALICE", &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, "9780000000003"));
+
+  CatalogFilterPublisher(&cat, "清华大学出版社", &out);
+  CHECK(out.size == 2);
+  CHECK(ListHasIsbn(out, "9780000000001"));
+  CHECK(ListHasIsbn(out, "9780000000003"));
+  CatalogFilterPublisher(&cat, "不存在出版社", &out);
+  CHECK(out.size == 0);
+  CatalogFilterYear(&cat, 2019, 2022, &out);
+  CHECK(out.size == 3);
+  for (size_t i = 1; i < out.size; ++i) {
+    CHECK(out.items[i - 1]->publishYear <= out.items[i]->publishYear);
+  }
+  CatalogFilterPrice(&cat, 4000, 6000, &out);
+  CHECK(out.size == 3);
+  CHECK(ListHasIsbn(out, "9780000000001"));
+  CHECK(ListHasIsbn(out, "9780000000004"));
+  CHECK(ListHasIsbn(out, "9780000000005"));
+  CatalogFilterPrice(&cat, 9000, 10000, &out);
+  CHECK(out.size == 0);
+
+  CatalogTopN(&cat, FIELD_PRICE, false, 2, &out);
+  CHECK(out.size == 2);
+  CHECK(out.items[0]->isbn == "9780000000003");
+  CHECK(out.items[1]->isbn == "9780000000004");
+  CatalogTopN(&cat, FIELD_PRICE, true, 3, &out);
+  CHECK(out.size == 3);
+  CHECK(out.items[0]->isbn == "9780000000002");
+  CHECK(out.items[1]->isbn == "9780000000005");
+  CHECK(out.items[2]->isbn == "9780000000001");
+  CatalogTopN(&cat, FIELD_STOCK, false, 0, &out);
+  CHECK(out.size == 5);
+  CHECK(out.items[0]->isbn == "9780000000003");
+  CHECK(out.items[4]->isbn == "9780000000002");
+
+  CatalogStockReminder(&cat, 3, &out);
+  CHECK(out.size == 2);
+  CHECK(out.items[0]->isbn == "9780000000002");
+  CHECK(out.items[1]->isbn == "9780000000004");
+  CatalogStockReminder(&cat, 0, &out);
+  CHECK(out.size == 0);
+  CatalogStockReminder(&cat, -5, &out);
+  CHECK(out.size == 0);
+  CatalogStockReminder(&cat, 100, &out);
+  CHECK(out.size == 5);
+  for (size_t i = 1; i < out.size; ++i) {
+    CHECK(out.items[i - 1]->stock <= out.items[i]->stock);
+  }
+
+  CHECK(CatalogDeleteBook(&cat, "9780000000003", &err));
+  CHECK(CatalogSize(&cat) == 4);
+  CHECK(CatalogFindByIsbn(&cat, "9780000000003") == nullptr);
+  CatalogPrefixTitle(&cat, "data", &out);
+  CHECK(out.size == 0);
+  CatalogFilterPublisher(&cat, "清华大学出版社", &out);
+  CHECK(out.size == 1);
+  CatalogFilterPrice(&cat, 8000, 9000, &out);
+  CHECK(out.size == 0);
+  CHECK(!CatalogDeleteBook(&cat, "9780000000003", &err));
+  TextbookListDestroy(&out);
+  CatalogDestroy(&cat);
+}
+
+static void TestCatalogFlows() {
+  Catalog cat;
+  CatalogInit(&cat);
+  String err;
+  Textbook b1;
+  InitBook(&b1, "9780000000011", "数据结构", "李四", "清华大学出版社", 2020,
+           4550, 10);
+  Textbook b2;
+  InitBook(&b2, "9780000000012", "高等数学", "张伟", "高等教育出版社", 2018,
+           3980, 3);
+  CHECK(CatalogAddBook(&cat, b1, &err));
+  CHECK(CatalogAddBook(&cat, b2, &err));
+
+  CHECK(CatalogAdjustStock(&cat, b1.isbn, 2, &err));
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 12);
+  TextbookList out;
+  TextbookListInit(&out);
+  CatalogStockReminder(&cat, 11, &out);
+  CHECK(out.size == 1 && ListHasIsbn(out, b2.isbn));
+  CHECK(!ListHasIsbn(out, b1.isbn));
+  CHECK(!CatalogAdjustStock(&cat, b2.isbn, -5, &err));
+  CHECK(CatalogFindByIsbn(&cat, b2.isbn)->stock == 3);
+  CHECK(!CatalogAdjustStock(&cat, b2.isbn, 0, &err));
+  CHECK(!CatalogAdjustStock(&cat, "9789999999999", 1, &err));
+
+  String msg;
+  CHECK(CatalogUndoLast(&cat, &msg, &err));
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 10);
+  CatalogStockReminder(&cat, 11, &out);
+  CHECK(out.size == 2);
+  CHECK(out.items[0]->isbn == b2.isbn);
+  CHECK(out.items[1]->isbn == b1.isbn);
+  CHECK(!CatalogUndoLast(&cat, &msg, &err));
+
+  SelectionRecord rec;
+  rec.courseName = "数据结构课程";
+  rec.semester = "2026春";
+  rec.isbn = b1.isbn;
+  rec.quantity = 2;
+  int rec1 = 0;
+  CHECK(CatalogAddSelection(&cat, rec, &rec1, &err));
+  CHECK(rec1 == 1);
+  rec.courseName = "数学课程";
+  rec.isbn = b2.isbn;
+  rec.quantity = 1;
+  int rec2 = 0;
+  CHECK(CatalogAddSelection(&cat, rec, &rec2, &err));
+  CHECK(rec2 == 2);
+  SelectionRecord badRec = rec;
+  badRec.isbn = "9789999999999";
+  CHECK(!CatalogAddSelection(&cat, badRec, &rec1, &err));
+  badRec = rec;
+  badRec.quantity = 0;
+  CHECK(!CatalogAddSelection(&cat, badRec, &rec1, &err));
+  badRec = rec;
+  badRec.courseName = "";
+  CHECK(!CatalogAddSelection(&cat, badRec, &rec1, &err));
+  CHECK(!CatalogCancelSelection(&cat, 99, &err));
+  CHECK(ListSize(&cat.selections) == 2);
+  CHECK(!CatalogDeleteBook(&cat, b1.isbn, &err));
+
+  CHECK(CatalogCancelSelection(&cat, 1, &err));
+  CHECK(ListSize(&cat.selections) == 1);
+  CHECK(!CatalogCancelSelection(&cat, 1, &err));
+  CHECK(CatalogUndoLast(&cat, &msg, &err));
+  CHECK(ListSize(&cat.selections) == 2);
+  CHECK(ListFind(&cat.selections, 1) != nullptr);
+  CHECK(CatalogUndoLast(&cat, &msg, &err));
+  CHECK(ListSize(&cat.selections) == 1);
+  CHECK(ListFind(&cat.selections, 1) != nullptr);
+  CHECK(ListFind(&cat.selections, 2) == nullptr);
+  CHECK(CatalogUndoLast(&cat, &msg, &err));
+  CHECK(ListSize(&cat.selections) == 0);
+  CHECK(!CatalogUndoLast(&cat, &msg, &err));
+
+  CHECK(CatalogDeleteBook(&cat, b2.isbn, &err));
+  CHECK(CatalogSize(&cat) == 1);
+
+  int requestId = 0;
+  CHECK(!CatalogEnqueuePickup(&cat, "", b1.isbn, 1, &requestId, &err));
+  CHECK(!CatalogEnqueuePickup(&cat, "S1", "9789999999999", 1, &requestId, &err));
+  CHECK(!CatalogEnqueuePickup(&cat, "S1", b1.isbn, 0, &requestId, &err));
+  CHECK(CatalogEnqueuePickup(&cat, "S1", b1.isbn, 4, &requestId, &err));
+  CHECK(requestId == 1);
+  CHECK(QueueSize(&cat.pickupQueue) == 1);
+  CHECK(!CatalogDeleteBook(&cat, b1.isbn, &err));
+  PickupRequest served;
+  CHECK(CatalogServePickup(&cat, &served, &err));
+  CHECK(served.requestId == 1 && served.quantity == 4);
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 6);
+  CHECK(QueueIsEmpty(&cat.pickupQueue));
+  CHECK(CatalogUndoLast(&cat, &msg, &err));
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 10);
+  CHECK(QueueSize(&cat.pickupQueue) == 1);
+  CHECK(QueueFront(&cat.pickupQueue)->requestId == 1);
+  CHECK(QueueFront(&cat.pickupQueue)->isbn == b1.isbn);
+
+  CHECK(CatalogServePickup(&cat, &served, &err));
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 6);
+  CHECK(CatalogEnqueuePickup(&cat, "S2", b1.isbn, 7, &requestId, &err));
+  CHECK(requestId == 2);
+  CHECK(!CatalogServePickup(&cat, &served, &err));
+  CHECK(QueueSize(&cat.pickupQueue) == 1);
+  CHECK(QueueFront(&cat.pickupQueue)->requestId == 2);
+  CHECK(CatalogFindByIsbn(&cat, b1.isbn)->stock == 6);
+
+  TextbookListDestroy(&out);
+  CatalogDestroy(&cat);
+
+  Catalog emptyCat;
+  CatalogInit(&emptyCat);
+  CHECK(!CatalogServePickup(&emptyCat, &served, &err));
+  CHECK(!CatalogUndoLast(&emptyCat, &msg, &err));
+  CatalogDestroy(&emptyCat);
+}
+
 int main() {
   TestString();
   TestPriceAndValidation();
@@ -599,6 +833,8 @@ int main() {
   TestCircularQueue();
   TestLinkedList();
   TestOpStack();
+  TestCatalogQueries();
+  TestCatalogFlows();
 
   std::printf("测试完成：通过 %d，失败 %d\n", gPass, gFail);
   return gFail == 0 ? 0 : 1;

@@ -1,7 +1,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic -O2 -g
 BUILD := build
-PYTHON ?= python3
+TARGET := textbook_system
 TEST_BIN := $(BUILD)/test_all
 
 CORE_SRC := \
@@ -13,13 +13,15 @@ CORE_SRC := \
 	src/heap_topn.cpp \
 	src/circular_queue.cpp \
 	src/linked_list.cpp \
-	src/op_stack.cpp
+	src/op_stack.cpp \
+	src/catalog.cpp \
+	src/benchmark.cpp
 
 CORE_OBJ := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CORE_SRC))
 
-.PHONY: all test plot asan clean convert
+.PHONY: all run test bench plot asan clean convert
 
-all: $(TEST_BIN)
+all: $(TARGET)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -27,24 +29,37 @@ $(BUILD):
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(TARGET): $(CORE_OBJ) $(BUILD)/main.o
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
 $(TEST_BIN): $(CORE_OBJ) tests/test_all.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -Isrc $(CORE_OBJ) tests/test_all.cpp -o $@
+
+run: $(TARGET)
+	./$(TARGET)
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
 
+bench: $(TARGET)
+	./$(TARGET) --bench
+	python3 tools/plot_svg.py
+
 plot:
-	$(PYTHON) tools/plot_svg.py
+	python3 tools/plot_svg.py
 
 convert:
-	$(PYTHON) tools/convert_bibliography.py
+	python3 tools/convert_bibliography.py
 
 asan:
 	mkdir -p build-asan
 	$(CXX) -std=c++17 -Wall -Wextra -g -O1 \
 		-fsanitize=address,undefined -fno-omit-frame-pointer -Isrc \
 		$(CORE_SRC) tests/test_all.cpp -o build-asan/test_all
+	$(CXX) -std=c++17 -Wall -Wextra -g -O1 \
+		-fsanitize=address,undefined -fno-omit-frame-pointer -Isrc \
+		$(CORE_SRC) src/main.cpp -o build-asan/textbook_system
 	./build-asan/test_all
 
 clean:
-	rm -rf $(BUILD) build-asan
+	rm -rf $(BUILD) build-asan $(TARGET)
