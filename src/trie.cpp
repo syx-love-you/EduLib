@@ -28,6 +28,7 @@ static void TrieFreeNode(TrieNode* node) {
   if (!node) {
     return;
   }
+  // 先保存下一个兄弟，再递归释放当前子树，避免遍历已释放的节点。
   TrieNode* child = node->firstChild;
   while (child) {
     TrieNode* next = child->nextSibling;
@@ -51,6 +52,7 @@ void TrieDestroy(Trie* trie) {
 }
 
 static TrieNode* TrieFindChild(TrieNode* node, unsigned char ch) {
+  // 在孩子兄弟链表中顺序查找，耗时与当前节点的子节点个数有关。
   for (TrieNode* child = node->firstChild; child;
        child = child->nextSibling) {
     if (child->edgeChar == ch) {
@@ -81,6 +83,7 @@ static TrieNode* TrieGetOrCreateChild(Trie* trie, TrieNode* node,
   if (!child) {
     return nullptr;
   }
+  // 头插到子节点链表，并同步更新节点数。
   child->nextSibling = node->firstChild;
   node->firstChild = child;
   trie->nodeCount++;
@@ -91,6 +94,7 @@ bool TrieInsert(Trie* trie, const String& text, Textbook* book) {
   if (!trie->root || !book || text.empty()) {
     return false;
   }
+  // 按字节沿 Trie 路径向下走，没有对应边就创建节点。
   TrieNode* node = trie->root;
   for (size_t i = 0; i < text.size(); ++i) {
     unsigned char ch = NormalizeTrieByte(static_cast<unsigned char>(text[i]));
@@ -99,6 +103,7 @@ bool TrieInsert(Trie* trie, const String& text, Textbook* book) {
       return false;
     }
   }
+  // 在词尾教材链表中查重，再把新引用头插进去。
   for (TrieBookRef* ref = node->books; ref; ref = ref->next) {
     if (ref->book == book) {
       return false;
@@ -119,6 +124,7 @@ bool TrieRemove(Trie* trie, const String& text, const Textbook* book) {
   if (!trie->root || !book || text.empty()) {
     return false;
   }
+  // 先按字节定位字符串末尾节点。
   const TrieNode* node = trie->root;
   for (size_t i = 0; i < text.size(); ++i) {
     unsigned char ch = NormalizeTrieByte(static_cast<unsigned char>(text[i]));
@@ -127,6 +133,7 @@ bool TrieRemove(Trie* trie, const String& text, const Textbook* book) {
       return false;
     }
   }
+  // 查找阶段只读；命中后再修改词尾节点的引用链表。
   TrieNode* mutableNode = const_cast<TrieNode*>(node);
   TrieBookRef** from = &mutableNode->books;
   while (*from) {
@@ -135,6 +142,7 @@ bool TrieRemove(Trie* trie, const String& text, const Textbook* book) {
       *from = victim->next;
       delete victim;
       trie->refCount--;
+      // 不回收空节点，省去向上回溯；统计字段保持有效。
       return true;
     }
     from = &(*from)->next;
@@ -143,6 +151,7 @@ bool TrieRemove(Trie* trie, const String& text, const Textbook* book) {
 }
 
 static void TrieCollect(const TrieNode* node, TextbookList* out) {
+  // 先收集当前词尾，再遍历全部子节点，即收集整棵子树。
   for (const TrieBookRef* ref = node->books; ref; ref = ref->next) {
     TextbookListPush(out, ref->book);
   }
@@ -158,6 +167,7 @@ void TriePrefixSearch(const Trie* trie, const String& prefix,
   if (!trie->root || prefix.empty()) {
     return;
   }
+  // 先沿前缀走到对应节点，再收集其子树中的所有教材。
   const TrieNode* node = trie->root;
   for (size_t i = 0; i < prefix.size(); ++i) {
     unsigned char ch = NormalizeTrieByte(static_cast<unsigned char>(prefix[i]));
