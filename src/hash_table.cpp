@@ -1,3 +1,5 @@
+/* 034254330 孙曰鑫*/
+
 #include "hash_table.h"
 
 #include <cassert>
