@@ -1,11 +1,9 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "benchmark.h"
 #include "report.h"
 
 #include <cstdio>
 #include <cstring>
-#include <ctime>
+#include <chrono>
 #include <new>
 #include "my_string.h"
 
@@ -31,10 +29,9 @@ static uint64_t NextRand(uint64_t* state) {
 }
 
 static double NowMs() {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return static_cast<double>(ts.tv_sec) * 1000.0 +
-         static_cast<double>(ts.tv_nsec) / 1000000.0;
+  using Clock = std::chrono::steady_clock;
+  return std::chrono::duration<double, std::milli>(
+             Clock::now().time_since_epoch()).count();
 }
 
 static const char* kTitleWords[] = {
@@ -68,7 +65,8 @@ static const int kPublisherCount =
     static_cast<int>(sizeof(kPublishers) / sizeof(kPublishers[0]));
 
 static bool WriteBooksCsv(const char* path, const TextbookList& books) {
-  FILE* fp = std::fopen(path, "w");
+  // Only create a new synthetic sample; never truncate an existing dataset.
+  FILE* fp = std::fopen(path, "wx");
   if (!fp) {
     return false;
   }
@@ -80,8 +78,8 @@ static bool WriteBooksCsv(const char* path, const TextbookList& books) {
                  b->publishYear,
                  static_cast<double>(b->priceCents) / 100.0, b->stock);
   }
-  std::fclose(fp);
-  return true;
+  const bool failed = std::ferror(fp) != 0;
+  return std::fclose(fp) == 0 && !failed;
 }
 
 static void GenerateBooks(size_t n, TextbookList* books, uint64_t seed) {
@@ -527,10 +525,12 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
       std::printf("已读取数据集：%s\n", csvPath);
     } else {
       GenerateBooks(scale, &books, 20261215ULL + scale);
-      if (!WriteBooksCsv(csvPath, books)) {
-        std::printf("警告：无法写入测试数据文件 %s\n", csvPath);
+      if (WriteBooksCsv(csvPath, books)) {
+        std::printf("已生成并保存模拟数据集：%s\n", csvPath);
+      } else {
+        std::printf("使用内存模拟数据集（未覆盖原文件，或无法写入）：%s\n",
+                    csvPath);
       }
-      std::printf("已生成数据集：%s\n", csvPath);
     }
     RunHashBenchmark(fp, scale, books, 1001ULL + scale);
     RunTrieBenchmark(fp, scale, books, 2002ULL + scale);

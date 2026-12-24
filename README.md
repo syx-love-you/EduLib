@@ -75,7 +75,7 @@ isbn,title,author,publisher,year,price,stock
 
 ## 性能测试与曲线图
 
-> **先备份同名数据。** 测试会读取 `data/` 下的 `textbooks_1000.csv`、`textbooks_10000.csv` 和 `textbooks_100000.csv`。文件缺失、读取失败或记录数与目标规模不符时，程序会生成测试数据并尝试写回原路径。请将自有数据保存为其他文件名。
+> 测试读取 `data/` 下的 `textbooks_1000.csv`、`textbooks_10000.csv` 和 `textbooks_100000.csv`。不存在或不符合目标规模时，使用模拟数据完成测试；仅在文件不存在且可写时保存新样本，不覆盖已有教材文件。每次测试仍会更新 `benchmark_results.csv` 和曲线图，请另存需保留的结果。
 
 主菜单输入 `8` 即可运行。每项测试分别使用 1,000、10,000 和 100,000 条记录，每组重复 3 次取平均值。以下命令也可在 Windows 发行包目录的 PowerShell 中使用。
 

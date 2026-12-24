@@ -1,4 +1,5 @@
 """Run after building the program: python tests/test_cli.py"""
+import csv
 import os
 from pathlib import Path
 import shutil
@@ -49,6 +50,22 @@ class MenuTests(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 (self.root / "中文.csv").write_bytes((prefix + "11,A,B,C,2020,1,1\n").encode())
                 self.assertIn(f"成功 1 条，跳过/失败 {failures} 条", self.menu("9|中文.csv"))
+
+    def test_benchmark_preserves_existing_dataset(self):
+        dataset = self.root / "data/textbooks_1000.csv"
+        original = b"isbn,title,author,publisher,year,price,stock\n11,Test,A,P,2020,1,4\n"
+        dataset.write_bytes(original)
+        result = subprocess.run([str(self.exe), "--bench"], cwd=self.root,
+                                capture_output=True, timeout=240)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(dataset.read_bytes(), original)
+        self.assertTrue((self.root / "data/textbooks_10000.csv").is_file())
+        self.assertTrue((self.root / "data/textbooks_100000.csv").is_file())
+        self.assertIn("使用内存模拟数据集".encode(), result.stdout)
+        with (self.root / "data/benchmark_results.csv").open(newline="", encoding="utf-8") as fp:
+            rows = list(csv.DictReader(fp))
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(len({(r["test"], r["scale"], r["method"]) for r in rows}), 24)
 
     def test_blocked_csv(self):
         (self.root / "data/benchmark_results.csv").mkdir()
