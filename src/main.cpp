@@ -1,3 +1,7 @@
+#include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <cctype>
 #include <cerrno>
 #include <climits>
@@ -8,6 +12,7 @@
 #include "my_string.h"
 
 #include "benchmark.h"
+#include "report.h"
 #include "catalog.h"
 
 static String Trim(const String& text) {
@@ -519,7 +524,17 @@ static bool SplitCsvLine(const String& line, String fields[7]) {
 
 static bool LoadCsvIntoCatalog(Catalog* catalog, const String& path,
                                size_t* addedOut, size_t* failedOut) {
+#ifdef _WIN32
+  // Console input is UTF-8. Also accept redirected input in the system code page.
+  std::FILE* fp = nullptr;
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0)) {
+    fp = _wfopen(std::filesystem::u8path(path.c_str()).c_str(), L"r");
+  } else {
+    fp = std::fopen(path.c_str(), "r");
+  }
+#else
   std::FILE* fp = std::fopen(path.c_str(), "r");
+#endif
   if (!fp) {
     return false;
   }
@@ -534,20 +549,18 @@ static bool LoadCsvIntoCatalog(Catalog* catalog, const String& path,
     if (line.empty()) {
       continue;
     }
-    String fields[7];
-    if (!SplitCsvLine(line, fields)) {
-      if (!firstLine) {
-        failed++;
-      }
-      firstLine = false;
-      continue;
-    }
     if (firstLine) {
       firstLine = false;
-      if (fields[0] == "isbn") {
-        continue;
-      }
+      if (line.size() >= 3 && std::memcmp(line.c_str(), "\xef\xbb\xbf", 3) == 0)
+        line = line.substr(3);
+      if (line == "isbn,title,author,publisher,year,price,stock" || line.empty()) continue;
     }
+    String fields[7];
+    if (!SplitCsvLine(line, fields)) {
+      ++failed;
+      continue;
+    }
+    for (String& field : fields) field = Trim(field);
     Textbook book;
     book.isbn = fields[0];
     book.title = fields[1];
@@ -600,13 +613,30 @@ static void MenuImportCsv(Catalog* catalog) {
 
 static void PrintHelp(const char* program) {
   std::cout << "用法:\n  " << program << "            启动交互主菜单\n  "
-            << program << " --bench    运行多规模性能测试并导出 CSV\n  "
+            << program << " --bench    运行多规模性能测试并导出 CSV 和 SVG\n  "
+            << program << " --plot     从已有测试 CSV 重新绘图\n  "
             << program << " --help     显示帮助\n";
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  SetConsoleCP(CP_UTF8);
+  SetConsoleOutputCP(CP_UTF8);
+  // Resolve the bundled data and report folders when launched via Explorer.
+  wchar_t exe[32768];
+  DWORD length = GetModuleFileNameW(nullptr, exe, 32768);
+  if (length && length < 32768) {
+    std::error_code ec;
+    auto root = std::filesystem::path(exe).parent_path();
+    if (std::filesystem::is_directory(root / "data", ec)) {
+      std::filesystem::current_path(root, ec);
+      if (ec) return 1;
+    }
+  }
+#endif
   if (argc > 1) {
     String arg = argv[1];
+    if (arg == "--plot") return WriteCharts("data/benchmark_results.csv") ? 0 : 1;
     if (arg == "--bench") {
       bool ok = RunBenchmark("data", "data/benchmark_results.csv");
       return ok ? 0 : 1;
@@ -660,9 +690,9 @@ int main(int argc, char** argv) {
       }
     } else if (cmd == "8") {
       if (RunBenchmark("data", "data/benchmark_results.csv")) {
-        std::cout << "性能测试完成，可运行 python3 tools/plot_svg.py 生成曲线图\n";
+        std::cout << "性能测试完成，已更新 report 目录中的四张 SVG 曲线图\n";
       } else {
-        std::cout << "性能测试存在一致性校验错误，请检查结果\n";
+        std::cout << "性能测试或绘图失败，请查看上方提示\n";
       }
     } else if (cmd == "9") {
       MenuImportCsv(&catalog);

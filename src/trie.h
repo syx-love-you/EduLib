@@ -1,5 +1,3 @@
-/* 034254329 周桄健*/
-
 #ifndef TRIE_H_
 #define TRIE_H_
 

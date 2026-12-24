@@ -1,5 +1,3 @@
-/* 034254327 刘思栋*/
-
 #ifndef OP_STACK_H_
 #define OP_STACK_H_
 

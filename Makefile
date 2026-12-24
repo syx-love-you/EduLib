@@ -1,5 +1,8 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic -O2 -g
+ifneq (,$(findstring mingw,$(shell $(CXX) -dumpmachine)))
+LDFLAGS += -static
+endif
 BUILD := build
 TARGET := textbook_system
 TEST_BIN := $(BUILD)/test_all
@@ -15,7 +18,8 @@ CORE_SRC := \
 	src/linked_list.cpp \
 	src/op_stack.cpp \
 	src/catalog.cpp \
-	src/benchmark.cpp
+	src/benchmark.cpp \
+	src/report.cpp
 
 CORE_OBJ := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CORE_SRC))
 
@@ -30,10 +34,10 @@ $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(TARGET): $(CORE_OBJ) $(BUILD)/main.o
-	$(CXX) $(CXXFLAGS) $^ -o $@
+	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
 
 $(TEST_BIN): $(CORE_OBJ) tests/test_all.cpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -Isrc $(CORE_OBJ) tests/test_all.cpp -o $@
+	$(CXX) $(CXXFLAGS) -Isrc $(CORE_OBJ) tests/test_all.cpp $(LDFLAGS) -o $@
 
 run: $(TARGET)
 	./$(TARGET)
@@ -43,10 +47,9 @@ test: $(TEST_BIN)
 
 bench: $(TARGET)
 	./$(TARGET) --bench
-	python3 tools/plot_svg.py
 
-plot:
-	python3 tools/plot_svg.py
+plot: $(TARGET)
+	./$(TARGET) --plot
 
 convert:
 	python3 tools/convert_bibliography.py

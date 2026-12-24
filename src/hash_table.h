@@ -1,5 +1,3 @@
-/* 034254330 孙曰鑫*/
-
 #ifndef HASH_TABLE_H_
 #define HASH_TABLE_H_
 

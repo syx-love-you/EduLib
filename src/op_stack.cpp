@@ -1,5 +1,3 @@
-/* 034254327 刘思栋*/
-
 #include "op_stack.h"
 
 #include <new>

@@ -116,6 +116,15 @@ bool CatalogDeleteBook(Catalog* catalog, const String& isbn,
     SetError(error, "该教材存在待领用队列请求，无法删除");
     return false;
   }
+  // A later book may reuse this ISBN. Preserve the order of unrelated undo entries.
+  OpStack& history = catalog->undoStack;
+  size_t kept = 0;
+  for (size_t i = 0; i < history.size; ++i) {
+    if (history.data[i].isbn == isbn) continue;
+    if (kept != i) history.data[kept] = history.data[i];
+    ++kept;
+  }
+  while (history.size > kept) history.data[--history.size] = OperationRecord{};
   CatalogDetachBookFromIndexes(catalog, book);
   for (size_t i = 0; i < catalog->books.size; ++i) {
     if (catalog->books.items[i] == book) {

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "benchmark.h"
+#include "report.h"
 
 #include <cstdio>
 #include <cstring>
@@ -511,7 +512,8 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
   if (fp) {
     std::fprintf(fp, "test,scale,method,avg_ms,space_bytes\n");
   } else {
-    std::printf("警告：无法写入结果文件 %s\n", resultCsvPath);
+    std::perror(resultCsvPath);
+    return false;
   }
 
   gSanityOk = true;
@@ -538,8 +540,10 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
     std::printf("\n");
   }
 
-  if (fp) {
-    std::fclose(fp);
+  const bool failed = std::ferror(fp) != 0;
+  if (std::fclose(fp) != 0 || failed) {
+    std::fprintf(stderr, "结果文件写入不完整：%s\n", resultCsvPath);
+    return false;
   }
   if (gSanityOk) {
     std::printf("一致性校验：通过（各对比方法结果一致）\n");
@@ -548,5 +552,5 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
   }
   std::printf("结果 CSV：%s\n", resultCsvPath);
   std::printf("测试数据目录：%s\n", dataDir);
-  return gSanityOk;
+  return gSanityOk && WriteCharts(resultCsvPath);
 }
