@@ -1,5 +1,6 @@
 """Run after building the program: python tests/test_cli.py"""
 import csv
+import math
 import os
 from pathlib import Path
 import shutil
@@ -50,6 +51,25 @@ class MenuTests(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 (self.root / "中文.csv").write_bytes((prefix + "11,A,B,C,2020,1,1\n").encode())
                 self.assertIn(f"成功 1 条，跳过/失败 {failures} 条", self.menu("9|中文.csv"))
+
+    def test_benchmark_preserves_existing_dataset(self):
+        dataset = self.root / "data/textbooks_1000.csv"
+        original = b"isbn,title,author,publisher,year,price,stock\n11,Test,A,P,2020,1,4\n"
+        dataset.write_bytes(original)
+        result = subprocess.run([str(self.exe), "--bench"], cwd=self.root,
+                                capture_output=True, timeout=240)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(dataset.read_bytes(), original)
+        self.assertFalse((self.root / "data/textbooks_10000.csv").exists())
+        self.assertFalse((self.root / "data/textbooks_100000.csv").exists())
+        self.assertIn("原文件不变".encode(), result.stdout)
+        with (self.root / "data/benchmark_results.csv").open(newline="", encoding="utf-8") as fp:
+            rows = list(csv.DictReader(fp))
+        self.assertEqual(len(rows), 24)
+        self.assertEqual(len({(r["test"], r["scale"], r["method"]) for r in rows}), 24)
+        for row in rows:
+            self.assertTrue(math.isfinite(float(row["avg_ms"])) and float(row["avg_ms"]) >= 0)
+        self.assertEqual(len(list((self.root / "report").glob("*.svg"))), 4)
 
     def test_blocked_csv(self):
         (self.root / "data/benchmark_results.csv").mkdir()

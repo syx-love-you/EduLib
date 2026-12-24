@@ -1,5 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "benchmark.h"
 #include "report.h"
 #include "book_csv.h"
@@ -8,7 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
-#include <ctime>
+#include <chrono>
 #include <new>
 #include "my_string.h"
 
@@ -34,10 +32,9 @@ static uint64_t NextRand(uint64_t* state) {
 }
 
 static double NowMs() {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return static_cast<double>(ts.tv_sec) * 1000.0 +
-         static_cast<double>(ts.tv_nsec) / 1000000.0;
+  using Clock = std::chrono::steady_clock;
+  return std::chrono::duration<double, std::milli>(
+             Clock::now().time_since_epoch()).count();
 }
 
 static const char* kTitleWords[] = {
