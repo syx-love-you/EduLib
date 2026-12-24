@@ -2,13 +2,13 @@
 
 EduLib 是一个用 C++17 编写的中文命令行程序。它支持教材检索、库存调整、领用排队和课程选用登记，也可以用同一批数据对比哈希表、Trie、堆和 AVL 树的运行效率。
 
-**[下载 Windows x64 版（v1.0.0）](https://github.com/syx-love-you/EduLib/releases/download/v1.0.0/EduLib-v1.0.0-windows-x64.zip)** · [发布说明](https://github.com/syx-love-you/EduLib/releases/tag/v1.0.0) · [SHA-256 校验文件](https://github.com/syx-love-you/EduLib/releases/download/v1.0.0/SHA256SUMS.txt) · [MIT 许可证](LICENSE)
+**[下载 Windows x64 版（v1.1.0）](https://github.com/syx-love-you/EduLib/releases/download/v1.1.0/EduLib-v1.1.0-windows-x64.zip)** · [发布说明](https://github.com/syx-love-you/EduLib/releases/tag/v1.1.0) · [SHA-256 校验文件](https://github.com/syx-love-you/EduLib/releases/download/v1.1.0/SHA256SUMS.txt) · [MIT 许可证](LICENSE)
 
 ## 快速开始
 
 完整解压 ZIP 到可写文件夹，保留 `data` 目录，双击 `start.cmd`。Windows x64 发行包免安装，无需编译器或 Python。GitHub 的 **Source code** 压缩包只含源码，构建方法见[从源码运行](#从源码运行)。
 
-> **数据只在本次会话中保留。** 程序启动时教材库为空。退出后，手动添加的教材、库存调整、领用队列和选用记录不会自动写回 CSV。性能测试生成的文件会保留在磁盘上。
+> **退出前用菜单 10 保存，下次启动用菜单 11 恢复。** 启动时教材库为空，退出不会自动保存，也不会改写导入的 CSV。
 
 ### 用样本完成一次领用和撤销
 
@@ -30,10 +30,10 @@ EduLib 是一个用 C++17 编写的中文命令行程序。它支持教材检索
 在 ZIP 所在目录打开 PowerShell，运行以下命令，将输出的哈希值与同版本的 `SHA256SUMS.txt` 对照。
 
 ~~~powershell
-Get-FileHash .\EduLib-v1.0.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\EduLib-v1.1.0-windows-x64.zip -Algorithm SHA256
 ~~~
 
-v1.0.0 未进行代码签名，部分 Windows 设备可能阻止启动。哈希校验可用于核对文件完整性。若设备要求可信签名，请遵循设备的安全策略。
+v1.1.0 未进行代码签名，部分 Windows 设备可能阻止启动。哈希校验可用于核对文件完整性。若设备要求可信签名，请遵循设备的安全策略。
 
 </details>
 
@@ -50,9 +50,21 @@ v1.0.0 未进行代码签名，部分 Windows 设备可能阻止启动。哈希�
 | 7 | 撤销最近操作 | 支持撤销库存调整、领用出队、选用登记和取消选用。删除教材时清除该 ISBN 的撤销历史，保留其他教材的记录 |
 | 8 | 性能测试 | 独立加载测试数据，生成一份 CSV 和四张 SVG，无需先导入教材 |
 | 9 | 从 CSV 导入教材 | 追加到当前教材库，跳过重复 ISBN 和无效记录，显示成功和跳过的数量 |
-| 0 | 退出 | 结束当前会话 |
+| 10 | 保存存档 | 保存教材、库存、待领用队列和选用记录，同时导出可单独使用的教材 CSV |
+| 11 | 恢复存档 | 从本地存档列表选择版本，按保存时间从新到旧排列 |
+| 0 | 退出 | 结束当前会话，未保存的修改会丢失 |
 
-教材列表、多条查询结果和库存提醒会显示记录总数，最多展示前 100 条。需要完整有序列表时，可在菜单 `3` 中将 N 设为 `0`。
+在交互终端中，教材列表、查询结果、排序和库存提醒每页显示 20 条。按回车或 `n` 向后翻页，`p` 向前翻页，输入页码跳转，`0` 返回。重定向输入或输出时不等待翻页，排序输出指定数量，其他列表最多展示 100 条。
+
+## 保存与恢复
+
+1. 完成操作后在主菜单输入 `10`。每次保存都会在 `data/sessions/` 下创建一个按时间命名的目录，旧存档保留。
+2. 重新启动后输入 `11`，再输入 `1` 加载最近的存档。当前已有数据时，需要输入 `YES` 确认替换。恢复前请先保存想保留的修改。
+3. 程序会重新构建教材索引，并检查文件格式、条数、编号及 ISBN 关联。校验失败时保留当前数据。撤销历史从恢复后重新开始。
+
+每份存档包含两个文件。只需要教材和库存时，可复制 `books.csv`，通过菜单 `9` 追加导入。迁移完整存档时，请保留整个时间目录和原目录名，复制到新版本的 `data/sessions/` 下。
+
+> `state.txt` 以明文保存待领用请求和选用记录，可能含学号或班级。请妥善保管存档，不要随程序分发。
 
 ## 导入自己的教材
 
@@ -71,11 +83,11 @@ isbn,title,author,publisher,year,price,stock
 | `price` | 单位为元，大于 0 且不超过 100,000，最多两位小数。程序内部以整数分保存 |
 | `stock` | 非负整数 |
 
-导入时会去掉字段两端的空白。程序直接按英文逗号分列，不支持字段内的英文逗号、带引号的转义或跨行内容。
+字段两端的空白会被去除。含英文逗号的字段请用双引号包裹，字段内的双引号写成两个双引号，例如 `"算法,第""二""版"`。每条记录占一行，不支持跨行字段。导入结束后分别统计重复 ISBN 和错误行，并显示前 5 条错误的行号及原因。
 
 ## 性能测试与曲线图
 
-> **先备份同名数据。** 测试会读取 `data/` 下的 `textbooks_1000.csv`、`textbooks_10000.csv` 和 `textbooks_100000.csv`。文件缺失、读取失败或记录数与目标规模不符时，程序会生成测试数据并尝试写回原路径。请将自有数据保存为其他文件名。
+测试读取 `data/` 下的 `textbooks_1000.csv`、`textbooks_10000.csv` 和 `textbooks_100000.csv`。如果文件缺失、记录不合规、ISBN 重复或条数不符，程序仅在内存中生成对应规模的替代数据，**不会改写测试输入文件**。控制台会提示每一档使用的数据来源。
 
 主菜单输入 `8` 即可运行。每项测试分别使用 1,000、10,000 和 100,000 条记录，每组重复 3 次取平均值。以下命令也可在 Windows 发行包目录的 PowerShell 中使用。
 
@@ -96,7 +108,7 @@ isbn,title,author,publisher,year,price,stock
 
 ## 从源码运行
 
-需要支持 C++17 和 `std::filesystem` 的编译器及 GNU Make。在仓库根目录执行以下命令。
+需要 GNU Make 和支持 C++17 文件系统及浮点 `std::from_chars` 的编译器，建议使用 GCC 11 或更高版本。在仓库根目录执行以下命令。
 
 ### Windows · PowerShell
 
@@ -121,7 +133,7 @@ make run
 ### 测试与可选工具
 
 - `make test` 运行 [C++ 单元测试和业务集成测试](tests/test_all.cpp)。
-- 构建主程序后，运行 `python3 tests/test_cli.py` 检查删除后的撤销、中文路径导入和 CSV 写入失败处理。Windows 可用 `python` 替代 `python3`。
+- 构建主程序后，运行 `python3 tests/test_cli.py` 检查撤销、CSV 导入、跨会话恢复、损坏存档保护与绘图输入校验。Windows 可用 `python` 替代 `python3`。
 - [独立绘图脚本](tools/plot_svg.py) 可通过 `BENCH_CSV` 和 `BENCH_OUT_DIR` 指定输入和输出。常规性能测试由 C++ 直接绘图。
 - [书目转换脚本](tools/convert_bibliography.py) 从外部 ZIP 中读取 `八大出版社书目获取汇总.xlsx`，生成去重书目和三档样本。原始压缩包未随仓库分发。`make convert` 默认读取 `出版社书目文件包(1).zip` 并覆盖 `data/` 下的同名文件。可运行 `python3 tools/convert_bibliography.py "/path/to/books.zip" data/converted` 指定独立输出目录。
 
@@ -139,6 +151,7 @@ make run
 | [单链表](src/linked_list.cpp) | 保存课程选用记录，支持按编号查询和删除 |
 | [操作栈](src/op_stack.cpp) | 用动态数组保存撤销记录，按后进先出顺序恢复状态 |
 | [字符串](src/my_string.cpp) 与 [教材](src/textbook.cpp) | 动态字符数组、字段校验、价格换算和教材指针列表 |
+| [CSV 读写](src/book_csv.cpp) 与 [存档](src/session.cpp) | 共享字段校验与引号处理，在临时教材库中重建索引，校验通过后替换当前数据 |
 | [性能测试](src/benchmark.cpp) 与 [图表](src/report.cpp) | 构造查询、计时、校验两种方法的结果，输出 CSV 并生成 SVG |
 
 <details>

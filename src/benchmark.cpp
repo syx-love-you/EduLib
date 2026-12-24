@@ -2,6 +2,9 @@
 
 #include "benchmark.h"
 #include "report.h"
+#include "book_csv.h"
+#include "pending_file.h"
+#include <fstream>
 
 #include <cstdio>
 #include <cstring>
@@ -67,23 +70,6 @@ static const char* kPublishers[] = {
 static const int kPublisherCount =
     static_cast<int>(sizeof(kPublishers) / sizeof(kPublishers[0]));
 
-static bool WriteBooksCsv(const char* path, const TextbookList& books) {
-  FILE* fp = std::fopen(path, "w");
-  if (!fp) {
-    return false;
-  }
-  std::fprintf(fp, "isbn,title,author,publisher,year,price,stock\n");
-  for (size_t i = 0; i < books.size; ++i) {
-    const Textbook* b = books.items[i];
-    std::fprintf(fp, "%s,%s,%s,%s,%d,%.2f,%d\n", b->isbn.c_str(),
-                 b->title.c_str(), b->author.c_str(), b->publisher.c_str(),
-                 b->publishYear,
-                 static_cast<double>(b->priceCents) / 100.0, b->stock);
-  }
-  std::fclose(fp);
-  return true;
-}
-
 static void GenerateBooks(size_t n, TextbookList* books, uint64_t seed) {
   TextbookListInit(books);
   TextbookListReserve(books, n);
@@ -116,116 +102,42 @@ static void FreeBooks(TextbookList* books) {
   TextbookListDestroy(books);
 }
 
-static bool ParseNonNegativeInt(const String& text, int* out) {
-  if (text.empty()) {
-    return false;
-  }
-  long long value = 0;
-  for (size_t i = 0; i < text.size(); ++i) {
-    unsigned char c = static_cast<unsigned char>(text[i]);
-    if (c < '0' || c > '9') {
-      return false;
-    }
-    value = value * 10 + (c - '0');
-    if (value > 2000000000LL) {
-      return false;
-    }
-  }
-  *out = static_cast<int>(value);
-  return true;
-}
-
-static bool SplitCsvFields(const String& line, String fields[7]) {
-  size_t start = 0;
-  for (int i = 0; i < 6; ++i) {
-    size_t comma = line.find(',', start);
-    if (comma == String::npos) {
-      return false;
-    }
-    fields[i] = line.substr(start, comma - start);
-    start = comma + 1;
-  }
-  fields[6] = line.substr(start);
-  return fields[6].find(',') == String::npos;
-}
-
-static bool ReadFileLine(std::FILE* fp, String* out) {
-  out->clear();
-  bool gotAny = false;
-  int ch = 0;
-  while ((ch = std::fgetc(fp)) != EOF) {
-    gotAny = true;
-    if (ch == '\n') {
-      break;
-    }
-    if (ch != '\r') {
-      out->push_back(static_cast<char>(ch));
-    }
-  }
-  return gotAny;
-}
-
-static bool LoadBooksCsv(const char* path, size_t expected,
-                         TextbookList* books) {
+static bool LoadBooksCsv(const char* path, size_t expected, TextbookList* books) {
   TextbookListInit(books);
-  std::FILE* fp = std::fopen(path, "r");
-  if (!fp) {
-    return false;
-  }
+  std::ifstream file(path);
+  if (!file) return false;
   String line;
-  bool firstLine = true;
+  bool first = true;
   bool ok = true;
-  while (ReadFileLine(fp, &line)) {
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-    if (line.empty()) {
+  HashTable seen;
+  HashInit(&seen);
+  while (ReadDataLine(file, &line)) {
+    Textbook book;
+    String error;
+    auto result = ParseBookRow(line, first, &book, &error);
+    if (result == BookRow::Skip) {
+      if (line.find(',') != String::npos) first = false;
       continue;
     }
-    if (firstLine) {
-      firstLine = false;
-      if (line.starts_with("isbn,")) {
-        continue;
-      }
-    }
-    String fields[7];
-    if (!SplitCsvFields(line, fields)) {
+    first = false;
+    if (result == BookRow::Invalid || books->size >= expected ||
+        HashFind(&seen, book.isbn)) {
       ok = false;
       break;
     }
-    Textbook book;
-    book.isbn = fields[0];
-    book.title = fields[1];
-    book.author = fields[2];
-    book.publisher = fields[3];
-    int year = 0;
-    int stock = 0;
-    if (!ParseNonNegativeInt(fields[4], &year) ||
-        !ParsePriceToCents(fields[5], &book.priceCents, false) ||
-        !ParseNonNegativeInt(fields[6], &stock)) {
-      ok = false;
-      break;
-    }
-    book.publishYear = year;
-    book.stock = stock;
-    String error;
-    if (!IsValidTextbook(book, &error)) {
-      ok = false;
-      break;
-    }
-    Textbook* copy = new (std::nothrow) Textbook(book);
-    if (!copy) {
-      ok = false;
-      break;
-    }
-    if (!TextbookListPush(books, copy)) {
+    auto* copy = new (std::nothrow) Textbook(book);
+    if (!copy || !TextbookListPush(books, copy)) {
       delete copy;
       ok = false;
       break;
     }
+    if (!HashInsert(&seen, copy)) {
+      ok = false;
+      break;
+    }
   }
-  std::fclose(fp);
-  if (!ok || books->size != expected) {
+  HashDestroy(&seen);
+  if (!ok || file.bad() || books->size != expected) {
     FreeBooks(books);
     return false;
   }
@@ -508,11 +420,12 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
   std::printf("--------------------------------------------------------------"
               "------\n");
 
-  FILE* fp = std::fopen(resultCsvPath, "w");
+  PendingFile output(resultCsvPath);
+  FILE* fp = output.path().empty() ? nullptr : std::fopen(output.path().string().c_str(), "w");
   if (fp) {
     std::fprintf(fp, "test,scale,method,avg_ms,space_bytes\n");
   } else {
-    std::perror(resultCsvPath);
+    std::fprintf(stderr, "无法写入结果文件 %s，请检查目录或写入权限。\n", resultCsvPath);
     return false;
   }
 
@@ -527,10 +440,7 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
       std::printf("已读取数据集：%s\n", csvPath);
     } else {
       GenerateBooks(scale, &books, 20261215ULL + scale);
-      if (!WriteBooksCsv(csvPath, books)) {
-        std::printf("警告：无法写入测试数据文件 %s\n", csvPath);
-      }
-      std::printf("已生成数据集：%s\n", csvPath);
+      std::printf("无法使用 %s，已在内存生成 %zu 条测试数据，原文件不变。\n", csvPath, scale);
     }
     RunHashBenchmark(fp, scale, books, 1001ULL + scale);
     RunTrieBenchmark(fp, scale, books, 2002ULL + scale);
@@ -550,7 +460,12 @@ bool RunBenchmark(const char* dataDir, const char* resultCsvPath) {
   } else {
     std::printf("一致性校验：失败（请检查实现）\n");
   }
+  if (!gSanityOk) return false;
+  if (!output.commit()) {
+    std::fprintf(stderr, "无法替换 %s，请检查文件是否只读或被占用。\n", resultCsvPath);
+    return false;
+  }
   std::printf("结果 CSV：%s\n", resultCsvPath);
   std::printf("测试数据目录：%s\n", dataDir);
-  return gSanityOk && WriteCharts(resultCsvPath);
+  return WriteCharts(resultCsvPath);
 }

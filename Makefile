@@ -19,7 +19,9 @@ CORE_SRC := \
 	src/op_stack.cpp \
 	src/catalog.cpp \
 	src/benchmark.cpp \
-	src/report.cpp
+	src/report.cpp \
+	src/book_csv.cpp \
+	src/session.cpp
 
 CORE_OBJ := $(patsubst src/%.cpp,$(BUILD)/%.o,$(CORE_SRC))
 
@@ -31,7 +33,7 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
 $(TARGET): $(CORE_OBJ) $(BUILD)/main.o
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
@@ -66,3 +68,5 @@ asan:
 
 clean:
 	rm -rf $(BUILD) build-asan $(TARGET)
+
+-include $(CORE_OBJ:.o=.d) $(BUILD)/main.d

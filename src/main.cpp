@@ -1,6 +1,17 @@
 #include <filesystem>
+#include <fstream>
+#include <algorithm>
 #ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#include <cwchar>
 #endif
 #include <cctype>
 #include <cerrno>
@@ -14,20 +25,8 @@
 #include "benchmark.h"
 #include "report.h"
 #include "catalog.h"
-
-static String Trim(const String& text) {
-  size_t begin = 0;
-  while (begin < text.size() &&
-         std::isspace(static_cast<unsigned char>(text[begin]))) {
-    ++begin;
-  }
-  size_t end = text.size();
-  while (end > begin &&
-         std::isspace(static_cast<unsigned char>(text[end - 1]))) {
-    --end;
-  }
-  return text.substr(begin, end - begin);
-}
+#include "book_csv.h"
+#include "session.h"
 
 static bool ReadLine(const String& prompt, String* out) {
   std::cout << prompt;
@@ -46,28 +45,16 @@ static bool ReadLine(const String& prompt, String* out) {
   if (!gotAny) {
     return false;
   }
-  *out = Trim(*out);
+  if (out->find('\0') != String::npos) {
+    std::cout << "输入包含无效字符\n";
+    return false;
+  }
+  *out = out->trim();
   return true;
 }
 
-static bool ReadFileLine(std::FILE* fp, String* out) {
-  out->clear();
-  bool gotAny = false;
-  int ch = 0;
-  while ((ch = std::fgetc(fp)) != EOF) {
-    gotAny = true;
-    if (ch == '\n') {
-      break;
-    }
-    if (ch != '\r') {
-      out->push_back(static_cast<char>(ch));
-    }
-  }
-  return gotAny;
-}
-
 static bool ParseIntText(const String& text, int* out) {
-  String s = Trim(text);
+  String s = text.trim();
   if (s.empty()) {
     return false;
   }
@@ -109,14 +96,42 @@ static void PrintBookList(const TextbookList& list, const String& label,
     std::cout << "  （无匹配结果）\n";
     return;
   }
-  size_t limit = list.size < maxDisplay ? list.size : maxDisplay;
-  for (size_t i = 0; i < limit; ++i) {
-    std::cout << i + 1 << ".";
-    PrintOneBook(list.items[i]);
-  }
-  if (list.size > limit) {
-    std::cout << "  （共 " << list.size << " 条，仅显示前 " << limit
-              << " 条）\n";
+  // Keep redirected output non-interactive for command scripts.
+#ifdef _WIN32
+  bool interactive = _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
+#else
+  bool interactive = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+#endif
+  size_t page = 0;
+  size_t pageSize = interactive ? 20 : maxDisplay;
+  size_t pages = 1 + (list.size - 1) / pageSize;
+  for (;;) {
+    const size_t first = page * pageSize;
+    const size_t end = std::min(list.size, first + pageSize);
+    for (size_t i = first; i < end; ++i) {
+      std::cout << i + 1 << ".";
+      PrintOneBook(list.items[i]);
+    }
+    if (pages == 1) break;
+    if (!interactive) {
+      std::cout << "  （仅显示前 " << end << " 条）\n";
+      break;
+    }
+    std::cout << "第 " << page + 1 << "/" << pages << " 页  ";
+    String input;
+    if (!ReadLine("回车/n 下一页，p 上一页，输入页码跳转，0 返回：", &input)
+        || input == "0") break;
+    int target = 0;
+    if (input.empty() || input == "n") {
+      if (++page == pages) break;
+    } else if (input == "p" && page > 0) {
+      --page;
+    } else if (ParseIntText(input, &target) && target > 0 &&
+               static_cast<size_t>(target) <= pages) {
+      page = static_cast<size_t>(target - 1);
+    } else {
+      std::cout << "页码无效\n";
+    }
   }
 }
 
@@ -508,113 +523,94 @@ static void MenuSelections(Catalog* catalog) {
   }
 }
 
-static bool SplitCsvLine(const String& line, String fields[7]) {
-  size_t start = 0;
-  for (int i = 0; i < 6; ++i) {
-    size_t comma = line.find(',', start);
-    if (comma == String::npos) {
-      return false;
-    }
-    fields[i] = line.substr(start, comma - start);
-    start = comma + 1;
-  }
-  fields[6] = line.substr(start);
-  return true;
-}
-
-static bool LoadCsvIntoCatalog(Catalog* catalog, const String& path,
-                               size_t* addedOut, size_t* failedOut) {
-#ifdef _WIN32
-  // Console input is UTF-8. Also accept redirected input in the system code page.
-  std::FILE* fp = nullptr;
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0)) {
-    fp = _wfopen(std::filesystem::u8path(path.c_str()).c_str(), L"r");
-  } else {
-    fp = std::fopen(path.c_str(), "r");
-  }
-#else
-  std::FILE* fp = std::fopen(path.c_str(), "r");
-#endif
-  if (!fp) {
-    return false;
-  }
-  String line;
-  size_t added = 0;
-  size_t failed = 0;
-  bool firstLine = true;
-  while (ReadFileLine(fp, &line)) {
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-    if (line.empty()) {
-      continue;
-    }
-    if (firstLine) {
-      firstLine = false;
-      if (line.size() >= 3 && std::memcmp(line.c_str(), "\xef\xbb\xbf", 3) == 0)
-        line = line.substr(3);
-      if (line == "isbn,title,author,publisher,year,price,stock" || line.empty()) continue;
-    }
-    String fields[7];
-    if (!SplitCsvLine(line, fields)) {
-      ++failed;
-      continue;
-    }
-    for (String& field : fields) field = Trim(field);
-    Textbook book;
-    book.isbn = fields[0];
-    book.title = fields[1];
-    book.author = fields[2];
-    book.publisher = fields[3];
-    int year = 0;
-    int stock = 0;
-    if (!ParseIntText(fields[4], &year) ||
-        !ParsePriceToCents(fields[5], &book.priceCents, false) ||
-        !ParseIntText(fields[6], &stock)) {
-      failed++;
-      continue;
-    }
-    book.publishYear = year;
-    book.stock = stock;
-    String error;
-    if (CatalogAddBook(catalog, book, &error)) {
-      added++;
-    } else {
-      failed++;
-    }
-  }
-  std::fclose(fp);
-  if (addedOut) {
-    *addedOut = added;
-  }
-  if (failedOut) {
-    *failedOut = failed;
-  }
-  return true;
-}
-
 static void MenuImportCsv(Catalog* catalog) {
   String path;
-  if (!ReadLine("CSV 文件路径（默认 data/textbooks_1000.csv）: ", &path)) {
-    return;
-  }
-  if (path.empty()) {
-    path = "data/textbooks_1000.csv";
-  }
-  size_t added = 0;
-  size_t failed = 0;
-  if (!LoadCsvIntoCatalog(catalog, path, &added, &failed)) {
+  if (!ReadLine("CSV 文件路径（默认 data/textbooks_1000.csv）: ", &path)) return;
+  if (path.empty()) path = "data/textbooks_1000.csv";
+  if (path.size() >= 2 && path[0] == '"' && path.back() == '"')
+    path = path.substr(1, path.size() - 2);
+  std::ifstream file;
+#ifdef _WIN32
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0))
+    file.open(std::filesystem::u8path(path.c_str()));
+  else
+#endif
+    file.open(path.c_str());
+  if (!file) {
     std::cout << "无法打开文件：" << path << "\n";
     return;
   }
-  std::cout << "导入完成：成功 " << added << " 条，跳过/失败 " << failed
-            << " 条\n";
+  size_t added = 0, duplicates = 0, invalid = 0, row = 0;
+  String line;
+  bool first = true;
+  while (ReadDataLine(file, &line)) {
+    ++row;
+    Textbook book;
+    String error;
+    auto result = ParseBookRow(line, first, &book, &error);
+    if (result == BookRow::Skip) {
+      if (line.find(',') != String::npos) first = false;
+      continue;
+    }
+    first = false;
+    if (result == BookRow::Valid) {
+      if (CatalogFindByIsbn(catalog, book.isbn)) {
+        ++duplicates;
+        continue;
+      }
+      if (CatalogAddBook(catalog, book, &error)) {
+        ++added;
+        continue;
+      }
+    }
+    if (++invalid <= 5) std::cout << "第 " << row << " 行：" << error << "\n";
+  }
+  if (file.bad()) std::cout << "读取中断，仅保留已导入的记录。\n";
+  else std::cout << "导入完成：";
+  std::cout << "成功 " << added << " 条，跳过/失败 " << invalid + duplicates
+            << " 条（重复 ISBN " << duplicates << " 条，错误 " << invalid << " 条）\n";
+}
+
+static void MenuRestore(Catalog* catalog) {
+  SessionList folders;
+  if (!ListSessions(&folders)) {
+    std::cout << "无法读取存档目录。\n";
+    return;
+  }
+  if (!folders.head) {
+    std::cout << "暂无存档，请先使用菜单 10 保存。\n";
+    return;
+  }
+  int count = 0;
+  for (auto* node = folders.head; node; node = node->next)
+    std::cout << ++count << ". " << node->path.filename().string() << "\n";
+  int index = 0;
+  if (!ReadInt("选择存档编号（1 最新，0 返回）：", &index) || !index) return;
+  if (index < 0 || index > count) {
+    std::cout << "存档编号无效。\n";
+    return;
+  }
+  if (catalog->books.size || catalog->nextRequestId > 1 || catalog->nextRecordId > 1) {
+    String confirm;
+    if (!ReadLine("恢复将替换当前数据并清空撤销历史。输入 YES 确认：", &confirm)
+        || confirm != "YES") {
+      std::cout << "已取消恢复。\n";
+      return;
+    }
+  }
+  auto* selected = folders.head;
+  while (--index) selected = selected->next;
+  if (RestoreSession(selected->path, catalog))
+    std::cout << "恢复成功，撤销历史从本次恢复后开始。\n";
+  else
+    std::cout << "恢复失败：存档不完整或记录无效，当前数据未改变。\n";
 }
 
 static void PrintHelp(const char* program) {
   std::cout << "用法:\n  " << program << "            启动交互主菜单\n  "
             << program << " --bench    运行多规模性能测试并导出 CSV 和 SVG\n  "
             << program << " --plot     从已有测试 CSV 重新绘图\n  "
+            << program << " --version  显示版本号\n  "
             << program << " --help     显示帮助\n";
 }
 
@@ -629,6 +625,16 @@ int main(int argc, char** argv) {
     std::error_code ec;
     auto root = std::filesystem::path(exe).parent_path();
     if (std::filesystem::is_directory(root / "data", ec)) {
+      // Resolve junctions before renaming staged files on redirected Windows volumes.
+      HANDLE dir = CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+      if (dir != INVALID_HANDLE_VALUE) {
+        DWORD n = GetFinalPathNameByHandleW(dir, exe, 32768, FILE_NAME_NORMALIZED);
+        CloseHandle(dir);
+        if (n > 5 && n < 32768 && std::wcsncmp(exe, L"\\\\?\\", 4) == 0 && exe[5] == L':')
+          root = exe + 4;
+      }
       std::filesystem::current_path(root, ec);
       if (ec) return 1;
     }
@@ -636,6 +642,14 @@ int main(int argc, char** argv) {
 #endif
   if (argc > 1) {
     String arg = argv[1];
+    if (argc != 2) {
+      PrintHelp(argv[0]);
+      return 2;
+    }
+    if (arg == "--version") {
+      std::cout << "EduLib 1.1.0\n";
+      return 0;
+    }
     if (arg == "--plot") return WriteCharts("data/benchmark_results.csv") ? 0 : 1;
     if (arg == "--bench") {
       bool ok = RunBenchmark("data", "data/benchmark_results.csv");
@@ -645,14 +659,21 @@ int main(int argc, char** argv) {
       PrintHelp(argv[0]);
       return 0;
     }
+    PrintHelp(argv[0]);
+    return 2;
   }
 
   Catalog catalog;
   CatalogInit(&catalog);
-  std::cout << "=== 高等教育教材数据管理与选用系统 ===\n";
+  std::cout << "=== EduLib 1.1.0 · 高等教育教材数据管理与选用系统 ===\n";
+  std::cout << "9 导入教材，10 保存，11 恢复。退出不会自动保存。\n";
   bool running = true;
   while (running) {
-    std::cout << "\n1. 教材管理\n"
+    std::cout << "\n教材 " << catalog.books.size << " 本  |  待领用 "
+              << catalog.pickupQueue.size << " 项  |  选用 "
+              << catalog.selections.size << " 条  |  可撤销 "
+              << catalog.undoStack.size << " 步\n"
+              << "1. 教材管理\n"
               << "2. 教材查询\n"
               << "3. 排序输出 Top-N\n"
               << "4. 库存阈值提醒\n"
@@ -661,7 +682,9 @@ int main(int argc, char** argv) {
               << "7. 撤销最近操作\n"
               << "8. 性能测试（1千/1万/10万）\n"
               << "9. 从 CSV 导入教材\n"
-              << "0. 退出\n";
+              << "10. 保存存档（含领用信息）并导出教材 CSV\n"
+              << "11. 恢复存档\n"
+              << "0. 退出（不自动保存）\n";
     String cmd;
     if (!ReadLine("请选择: ", &cmd)) {
       break;
@@ -696,6 +719,15 @@ int main(int argc, char** argv) {
       }
     } else if (cmd == "9") {
       MenuImportCsv(&catalog);
+    } else if (cmd == "10") {
+      std::filesystem::path saved;
+      if (SaveSession(catalog, &saved))
+        std::cout << "保存成功：" << saved.generic_string()
+                  << "/ （books.csv 为教材清单，state.txt 含业务信息，请妥善保管）\n";
+      else
+        std::cout << "保存失败，当前数据仍保留。请检查 data/sessions 目录权限和剩余空间。\n";
+    } else if (cmd == "11") {
+      MenuRestore(&catalog);
     } else {
       std::cout << "非法选项\n";
     }

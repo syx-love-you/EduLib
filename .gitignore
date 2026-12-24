@@ -8,3 +8,6 @@
 /data/textbooks_10000.csv
 /data/textbooks_100000.csv
 __pycache__/
+/data/sessions/
+/data/benchmark_results.csv
+/report/curve_*.svg

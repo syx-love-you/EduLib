@@ -1,4 +1,5 @@
 #include "report.h"
+#include "pending_file.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,8 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <sstream>
-#include <string>
+#include <charconv>
+#include "book_csv.h"
 
 namespace {
 struct Chart {
@@ -33,7 +34,9 @@ bool Draw(const Chart& chart) {
     }
   high = std::max(low + 1, high);
   auto y = [=](double v) { return 370 - 248 * (exponent(v) - low) / (high - low); };
-  std::ofstream out(chart.file);
+  PendingFile file(chart.file);
+  if (file.path().empty()) return false;
+  std::ofstream out(file.path());
   out << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"800\" height=\"470\" "
          "viewBox=\"0 0 800 470\" font-family=\"Microsoft YaHei, sans-serif\" "
          "fill=\"#182e46\" text-anchor=\"middle\">"
@@ -73,7 +76,7 @@ bool Draw(const Chart& chart) {
   }
   out << "</svg>\n";
   out.close();
-  return !out.fail();
+  return !out.fail() && file.commit();
 }
 }  // namespace
 
@@ -89,20 +92,41 @@ bool WriteCharts(const char* csvPath) {
      {"avl_filter", "linear_scan"}, {"AVL 筛选", "线性遍历"}}
   };
   std::ifstream in(csvPath);
-  std::string line;
-  std::getline(in, line);
-  // The benchmark writes one pair per chart at each scale.
-  for (int i = 0; i < 3; ++i)
-    for (Chart& c : charts)
+  String line;
+  if (!ReadDataLine(in, &line) || line != "test,scale,method,avg_ms,space_bytes") {
+    std::fprintf(stderr, "测试文件不存在或表头无效：%s\n", csvPath);
+    return false;
+  }
+  int row = 1;
+  for (int i = 0; i < 3; ++i) {
+    for (Chart& c : charts) {
       for (int j = 0; j < 2; ++j) {
-        std::string prefix = std::string(c.test) + "," + std::to_string(scales[i])
-                             + "," + c.method[j] + ",";
-        if (!std::getline(in, line) || line.compare(0, prefix.size(), prefix) != 0 ||
-            !(std::istringstream(line.substr(prefix.size())) >> c.ms[j][i])) {
-          std::fprintf(stderr, "无法读取完整测试结果：%s\n", csvPath);
+        ++row;
+        String f[5];
+        bool valid = ReadDataLine(in, &line) && SplitFields(line, f, 5) &&
+                     f[0] == c.test && f[1] == IntToString(scales[i]) &&
+                     f[2] == c.method[j] && !f[3].empty() && !f[4].empty();
+        if (valid) {
+          double& ms = c.ms[j][i];
+          unsigned long long bytes;
+          const char* endMs = f[3].data() + f[3].size();
+          const char* endBytes = f[4].data() + f[4].size();
+          auto t = std::from_chars(f[3].data(), endMs, ms);
+          auto b = std::from_chars(f[4].data(), endBytes, bytes);
+          valid = t.ec == std::errc{} && t.ptr == endMs && ms >= 0 && std::isfinite(ms)
+                  && b.ec == std::errc{} && b.ptr == endBytes;
+        }
+        if (!valid) {
+          std::fprintf(stderr, "测试文件第 %d 行无效：%s\n", row, csvPath);
           return false;
         }
       }
+    }
+  }
+  if (!(in >> std::ws).eof() || in.bad()) {
+    std::fprintf(stderr, "测试文件包含多余数据：%s\n", csvPath);
+    return false;
+  }
   std::error_code ec;
   std::filesystem::create_directories("report", ec);
   for (const auto& c : charts) {

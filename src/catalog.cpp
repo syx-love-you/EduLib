@@ -1,6 +1,7 @@
 #include "catalog.h"
 
 #include <new>
+#include <climits>
 
 static void SetError(String* error, const String& message) {
   if (error) {
@@ -252,6 +253,10 @@ bool CatalogEnqueuePickup(Catalog* catalog, const String& studentNo,
     SetError(error, "领用队列已满，无法入队");
     return false;
   }
+  if (catalog->nextRequestId == INT_MAX) {
+    SetError(error, "编号已达上限");
+    return false;
+  }
   PickupRequest request;
   request.requestId = catalog->nextRequestId;
   request.studentNo = studentNo;
@@ -328,6 +333,10 @@ bool CatalogAddSelection(Catalog* catalog, const SelectionRecord& input,
   }
   if (!CatalogFindByIsbn(catalog, input.isbn)) {
     SetError(error, "查询不存在教材：ISBN " + input.isbn);
+    return false;
+  }
+  if (catalog->nextRecordId == INT_MAX) {
+    SetError(error, "编号已达上限");
     return false;
   }
   SelectionRecord record = input;
