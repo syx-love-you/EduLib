@@ -115,3 +115,7 @@ ISBN 索引的 `StrHash` 使用 64 位无符号整数，初值为 `0x811C9DC5`�
 ~~~bash
 python3 tools/convert_bibliography.py "/path/to/books.zip" data/converted
 ~~~
+
+## 开源许可
+
+EduLib 的项目代码采用 [MIT 许可证](LICENSE)。使用、修改和分发时，请保留版权声明和许可声明。第三方书目数据及其他第三方材料的权利归各自权利人所有，本许可不授予这些材料的额外使用权。
