@@ -39,7 +39,7 @@ def verify_launcher(donor_path, candidate_path):
         root = Path(tmp)
         outside = root / '其他 工作目录'
         outside.mkdir()
-        for label, exe in [('旧版', donor_path), ('新版', candidate_path)]:
+        for label, exe in [('donor', donor_path), ('candidate', candidate_path)]:
             package = root / (label + ' 完整解压')
             shutil.copytree(donor_path.parent, package)
             shutil.copy2(exe, package / donor_path.name)
