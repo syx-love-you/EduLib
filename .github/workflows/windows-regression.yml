@@ -53,3 +53,15 @@ jobs:
           $donor = Join-Path $dest 'EduLib-v1.1.0-windows-x64/textbook_system.exe'
           python tests/test_release_compat.py --donor $donor --candidate textbook_system.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  interactive-linux:
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build and exercise interactive exit
+        run: |
+          make -j2 all
+          python3 tests/test_interactive.py

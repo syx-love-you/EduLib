@@ -5,6 +5,7 @@ support v1.1.0-style sessions and ship the 1,000-record sample beside its binary
 """
 import argparse
 import csv
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,6 +30,36 @@ def require(output, *expected):
 def files_snapshot(folder):
     return {p.relative_to(folder): p.read_bytes()
             for p in folder.rglob('*') if p.is_file()}
+
+
+def verify_launcher(donor_path, candidate_path):
+    if os.name != 'nt':
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        outside = root / '其他 工作目录'
+        outside.mkdir()
+        for label, exe in [('donor', donor_path), ('candidate', candidate_path)]:
+            package = root / (label + ' 完整解压')
+            shutil.copytree(donor_path.parent, package)
+            shutil.copy2(exe, package / donor_path.name)
+            if exe == candidate_path:
+                shutil.copy2(Path(__file__).resolve().parents[1] / "start.cmd", package / "start.cmd")
+            before = files_snapshot(package)
+            launcher = package / 'start.cmd'
+            # cmd /s /c strips the outer pair of quotes; the inner pair
+            # protects the complete batch path. No Explorer claim.
+            command = f'"{os.environ["COMSPEC"]}" /d /s /c ""{launcher}""'
+            result = subprocess.run(
+                command, cwd=outside, check=True, timeout=45,
+                input='9\n\n2\n1\n9787040269598\n0\n0\n\n'.encode('utf-8'),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            require(result.stdout.decode('utf-8', errors='replace'),
+                    '成功 1000 条', '库存:787', '已退出系统')
+            assert files_snapshot(package) == before
+            assert not list(outside.iterdir())
+            print(f'Packaged start.cmd ({label}): import from a different working directory passed')
 
 
 def verify(donor_path, candidate_path):
@@ -74,3 +105,4 @@ if __name__ == '__main__':
     parser.add_argument('--candidate', type=Path, required=True)
     args = parser.parse_args()
     verify(args.donor.resolve(), args.candidate.resolve())
+    verify_launcher(args.donor.resolve(), args.candidate.resolve())
