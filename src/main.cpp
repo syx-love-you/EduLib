@@ -89,6 +89,14 @@ static void PrintOneBook(const Textbook* b) {
             << " | 库存:" << b->stock << "\n";
 }
 
+static bool IsInteractive() {
+#ifdef _WIN32
+  return _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
+#else
+  return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+#endif
+}
+
 static void PrintBookList(const TextbookList& list, const String& label,
                           size_t maxDisplay = 100) {
   std::cout << "【" << label << "】共 " << list.size << " 条\n";
@@ -97,11 +105,7 @@ static void PrintBookList(const TextbookList& list, const String& label,
     return;
   }
   // Keep redirected output non-interactive for command scripts.
-#ifdef _WIN32
-  bool interactive = _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
-#else
-  bool interactive = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
-#endif
+  bool interactive = IsInteractive();
   size_t page = 0;
   size_t pageSize = interactive ? 20 : maxDisplay;
   size_t pages = 1 + (list.size - 1) / pageSize;
@@ -135,7 +139,7 @@ static void PrintBookList(const TextbookList& list, const String& label,
   }
 }
 
-static void MenuBookManage(Catalog* catalog) {
+static void MenuBookManage(Catalog* catalog, bool& dirty) {
   while (true) {
     std::cout << "\n--- 教材管理 ---\n"
               << "1. 添加教材\n2. 按 ISBN 删除教材\n3. 调整库存\n"
@@ -170,6 +174,7 @@ static void MenuBookManage(Catalog* catalog) {
       }
       String error;
       if (CatalogAddBook(catalog, book, &error)) {
+        dirty = true;
         std::cout << "添加成功：ISBN " << book.isbn << "\n";
       } else {
         std::cout << "添加失败：" << error << "\n";
@@ -181,6 +186,7 @@ static void MenuBookManage(Catalog* catalog) {
       }
       String error;
       if (CatalogDeleteBook(catalog, isbn, &error)) {
+        dirty = true;
         std::cout << "删除成功：ISBN " << isbn << "\n";
       } else {
         std::cout << "删除失败：" << error << "\n";
@@ -193,6 +199,7 @@ static void MenuBookManage(Catalog* catalog) {
       }
       String error;
       if (CatalogAdjustStock(catalog, isbn, delta, &error)) {
+        dirty = true;
         Textbook* book = CatalogFindByIsbn(catalog, isbn);
         std::cout << "库存调整成功：ISBN " << isbn << " 当前库存 "
                   << (book ? book->stock : 0) << "\n";
@@ -391,7 +398,7 @@ static void PrintQueue(const Catalog* catalog) {
   }
 }
 
-static void MenuPickupQueue(Catalog* catalog) {
+static void MenuPickupQueue(Catalog* catalog, bool& dirty) {
   while (true) {
     std::cout << "\n--- 领用队列 ---\n"
               << "1. 领用请求入队\n2. 出队并办理领用（扣减库存）\n"
@@ -416,6 +423,7 @@ static void MenuPickupQueue(Catalog* catalog) {
       int requestId = 0;
       if (CatalogEnqueuePickup(catalog, studentNo, isbn, quantity,
                                &requestId, &error)) {
+        dirty = true;
         std::cout << "入队成功：请求编号 " << requestId << "\n";
       } else {
         std::cout << "入队失败：" << error << "\n";
@@ -424,6 +432,7 @@ static void MenuPickupQueue(Catalog* catalog) {
       PickupRequest served;
       String error;
       if (CatalogServePickup(catalog, &served, &error)) {
+        dirty = true;
         std::cout << "领用成功：请求编号 " << served.requestId
                   << " | 学号/班级:" << served.studentNo
                   << " | ISBN:" << served.isbn
@@ -459,7 +468,7 @@ static void PrintSelection(const SelectionRecord& r) {
             << " | 选用数量:" << r.quantity << "\n";
 }
 
-static void MenuSelections(Catalog* catalog) {
+static void MenuSelections(Catalog* catalog, bool& dirty) {
   while (true) {
     std::cout << "\n--- 选用记录管理 ---\n"
               << "1. 新增选用记录\n2. 取消选用（退订）\n"
@@ -482,6 +491,7 @@ static void MenuSelections(Catalog* catalog) {
       String error;
       int recordId = 0;
       if (CatalogAddSelection(catalog, record, &recordId, &error)) {
+        dirty = true;
         std::cout << "新增选用成功：记录编号 " << recordId << "\n";
       } else {
         std::cout << "新增选用失败：" << error << "\n";
@@ -493,6 +503,7 @@ static void MenuSelections(Catalog* catalog) {
       }
       String error;
       if (CatalogCancelSelection(catalog, recordId, &error)) {
+        dirty = true;
         std::cout << "取消选用成功：记录编号 " << recordId << "\n";
       } else {
         std::cout << "取消选用失败：" << error << "\n";
@@ -523,7 +534,7 @@ static void MenuSelections(Catalog* catalog) {
   }
 }
 
-static void MenuImportCsv(Catalog* catalog) {
+static void MenuImportCsv(Catalog* catalog, bool& dirty) {
   String path;
   if (!ReadLine("CSV 文件路径（默认 data/textbooks_1000.csv）: ", &path)) return;
   if (path.empty()) path = "data/textbooks_1000.csv";
@@ -559,6 +570,7 @@ static void MenuImportCsv(Catalog* catalog) {
         continue;
       }
       if (CatalogAddBook(catalog, book, &error)) {
+        dirty = true;
         ++added;
         continue;
       }
@@ -571,7 +583,7 @@ static void MenuImportCsv(Catalog* catalog) {
             << " 条（重复 ISBN " << duplicates << " 条，错误 " << invalid << " 条）\n";
 }
 
-static void MenuRestore(Catalog* catalog) {
+static void MenuRestore(Catalog* catalog, bool& dirty) {
   SessionList folders;
   if (!ListSessions(&folders)) {
     std::cout << "无法读取存档目录。\n";
@@ -600,10 +612,36 @@ static void MenuRestore(Catalog* catalog) {
   }
   auto* selected = folders.head;
   while (--index) selected = selected->next;
-  if (RestoreSession(selected->path, catalog))
+  if (RestoreSession(selected->path, catalog)) {
+    dirty = false;
     std::cout << "恢复成功，撤销历史从本次恢复后开始。\n";
-  else
+  } else
     std::cout << "恢复失败：存档不完整或记录无效，当前数据未改变。\n";
+}
+
+static bool SaveCurrentSession(const Catalog& catalog) {
+  std::filesystem::path saved;
+  if (SaveSession(catalog, &saved)) {
+    std::cout << "保存成功：" << saved.generic_string()
+              << "/ （books.csv 为教材清单，state.txt 含业务信息，请妥善保管）\n";
+    return true;
+  }
+  std::cout << "保存失败，当前数据仍保留。请检查 data/sessions 目录权限和剩余空间。\n";
+  return false;
+}
+
+// Keep redirected scripts and EOF behavior unchanged. Never save without consent.
+static bool ConfirmExit(const Catalog& catalog, bool dirty) {
+  if (!dirty || !IsInteractive()) return true;
+  for (;;) {
+    String choice;
+    if (!ReadLine("存在未保存的修改：1. 保存并退出  2. 不保存退出  0. 返回：", &choice))
+      return false;
+    if (choice == "0") return false;
+    if (choice == "2") return true;
+    if (choice == "1") return SaveCurrentSession(catalog);
+    std::cout << "非法选项\n";
+  }
 }
 
 static void PrintHelp(const char* program) {
@@ -668,6 +706,8 @@ int main(int argc, char** argv) {
   std::cout << "=== EduLib 1.1.0 · 高等教育教材数据管理与选用系统 ===\n";
   std::cout << "9 导入教材，10 保存，11 恢复。退出不会自动保存。\n";
   bool running = true;
+  // Conservative: any successful mutation (including undo) requires a new save.
+  bool dirty = false;
   while (running) {
     std::cout << "\n教材 " << catalog.books.size << " 本  |  待领用 "
               << catalog.pickupQueue.size << " 项  |  选用 "
@@ -690,9 +730,9 @@ int main(int argc, char** argv) {
       break;
     }
     if (cmd == "0") {
-      running = false;
+      running = !ConfirmExit(catalog, dirty);
     } else if (cmd == "1") {
-      MenuBookManage(&catalog);
+      MenuBookManage(&catalog, dirty);
     } else if (cmd == "2") {
       MenuQuery(&catalog);
     } else if (cmd == "3") {
@@ -700,13 +740,14 @@ int main(int argc, char** argv) {
     } else if (cmd == "4") {
       MenuStockReminder(&catalog);
     } else if (cmd == "5") {
-      MenuPickupQueue(&catalog);
+      MenuPickupQueue(&catalog, dirty);
     } else if (cmd == "6") {
-      MenuSelections(&catalog);
+      MenuSelections(&catalog, dirty);
     } else if (cmd == "7") {
       String message;
       String error;
       if (CatalogUndoLast(&catalog, &message, &error)) {
+        dirty = true;
         std::cout << message << "\n";
       } else {
         std::cout << "撤销失败：" << error << "\n";
@@ -718,16 +759,11 @@ int main(int argc, char** argv) {
         std::cout << "性能测试或绘图失败，请查看上方提示\n";
       }
     } else if (cmd == "9") {
-      MenuImportCsv(&catalog);
+      MenuImportCsv(&catalog, dirty);
     } else if (cmd == "10") {
-      std::filesystem::path saved;
-      if (SaveSession(catalog, &saved))
-        std::cout << "保存成功：" << saved.generic_string()
-                  << "/ （books.csv 为教材清单，state.txt 含业务信息，请妥善保管）\n";
-      else
-        std::cout << "保存失败，当前数据仍保留。请检查 data/sessions 目录权限和剩余空间。\n";
+      if (SaveCurrentSession(catalog)) dirty = false;
     } else if (cmd == "11") {
-      MenuRestore(&catalog);
+      MenuRestore(&catalog, dirty);
     } else {
       std::cout << "非法选项\n";
     }
